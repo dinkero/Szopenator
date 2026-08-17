@@ -25,9 +25,11 @@ import { MidiControls } from '../components/MidiPanel';
 export interface HomeProps {
   readonly onStartDrill: (instance: DrillInstance, isDaily: boolean) => void;
   readonly onOpenSettings: () => void;
+  /** Optional so the screen still renders if a caller has not wired stats up. */
+  readonly onOpenStats?: () => void;
 }
 
-export function Home({ onStartDrill, onOpenSettings }: HomeProps): React.JSX.Element {
+export function Home({ onStartDrill, onOpenSettings, onOpenStats }: HomeProps): React.JSX.Element {
   const profile = useProfileStore((s) => s.profile);
   const decayOnLoad = useProfileStore((s) => s.decayOnLoad);
   const loadNotice = useProfileStore((s) => s.loadNotice);
@@ -56,6 +58,11 @@ export function Home({ onStartDrill, onOpenSettings }: HomeProps): React.JSX.Ele
         </div>
         <div className="home-header-right">
           <MidiControls />
+          {onOpenStats !== undefined && (
+            <button type="button" onClick={onOpenStats}>
+              Stats
+            </button>
+          )}
           <button type="button" onClick={onOpenSettings}>
             Settings
           </button>

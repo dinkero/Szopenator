@@ -25,7 +25,45 @@ import type { StreakState } from '../progression/streak';
 import { INITIAL_STREAK } from '../progression/streak';
 
 /** Bump this whenever the persisted shape changes, and add a migration. */
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
+
+/**
+ * One completed attempt, kept for the stats screens.
+ *
+ * `records` holds only personal bests and `practiceDays` only day keys, so
+ * neither can answer "how did this key improve over the last month" or "what did
+ * I actually play on Tuesday". This log is the minimum extra history that makes
+ * the calendar heatmap, the per-key charts and the session list possible.
+ *
+ * Both a timestamp and a day key are stored, and that is deliberate: `at` is UTC
+ * and orders attempts within a session, while `day` is the player's *local* day
+ * and is the only thing calendar work may use. Deriving one from the other would
+ * make a late-evening session land on the wrong square of the heatmap.
+ */
+export interface AttemptLogEntry {
+  /** ISO timestamp, for ordering and session grouping. */
+  readonly at: string;
+  /** Local day key, authoritative for anything calendar-shaped. */
+  readonly day: string;
+  readonly cellId: string;
+  readonly bpm: number;
+  readonly composite: number;
+  readonly grade: Grade;
+  readonly evenness: number;
+  readonly accuracy: number;
+  readonly xp: number;
+}
+
+/**
+ * How many attempts to keep.
+ *
+ * The profile is rewritten after every attempt, so this log cannot grow without
+ * bound. At the planned ~3 attempts a day this is a few years of history, and
+ * the stats screens degrade gracefully once the oldest entries fall off:
+ * `practiceDays` still remembers that a day was practised even after its
+ * attempts have been trimmed.
+ */
+export const ATTEMPT_LOG_LIMIT = 2000;
 
 export interface DrillRecord {
   /** Mastery cell id this best belongs to, e.g. `scaleRunner:0:right`. */
@@ -72,6 +110,11 @@ export interface Profile {
   readonly totalAttempts: number;
   /** Day keys on which the player practised, for the calendar heatmap. */
   readonly practiceDays: readonly string[];
+  /**
+   * Recent completed attempts, oldest first, capped at `ATTEMPT_LOG_LIMIT`.
+   * Feeds the per-key progress charts and the session history.
+   */
+  readonly attemptLog: readonly AttemptLogEntry[];
 }
 
 export const DEFAULT_SETTINGS: ProfileSettings = {
@@ -98,6 +141,7 @@ export function createProfile(now: string): Profile {
     settings: DEFAULT_SETTINGS,
     totalAttempts: 0,
     practiceDays: [],
+    attemptLog: [],
   };
 }
 
@@ -122,6 +166,21 @@ export const MIGRATIONS: Readonly<Record<number, Migration>> = {
     schemaVersion: 1,
     // Anything missing is filled by `coerceProfile` immediately afterwards, so
     // a migration only has to handle genuine reshaping.
+  }),
+  /**
+   * v1 → v2: adds `attemptLog` for the stats screens.
+   *
+   * Purely additive. There is no way to reconstruct per-attempt history from a
+   * v1 profile — the information was never stored — so the log starts empty
+   * rather than being fabricated from personal bests, which would invent
+   * attempts that never happened and put fake points on every chart. Existing
+   * `practiceDays` still drives the calendar heatmap, so an upgrading player
+   * keeps their history where it exists.
+   */
+  1: (profile) => ({
+    ...profile,
+    schemaVersion: 2,
+    attemptLog: Array.isArray(profile.attemptLog) ? profile.attemptLog : [],
   }),
 };
 
@@ -265,6 +324,38 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+const DAY_KEY_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Repairs one attempt-log entry, or returns `null` if it cannot be trusted.
+ *
+ * An entry with no day key is dropped rather than defaulted: a stats chart is
+ * better one point short than plotted against a day the player never practised.
+ */
+function coerceAttemptLogEntry(value: unknown): AttemptLogEntry | null {
+  const raw = asRecord(value);
+
+  const day = raw.day;
+  if (typeof day !== 'string' || !DAY_KEY_SHAPE.test(day)) return null;
+
+  const cellId = raw.cellId;
+  if (typeof cellId !== 'string' || cellId === '') return null;
+
+  const grade = raw.grade;
+
+  return {
+    at: asString(raw.at, `${day}T00:00:00.000Z`),
+    day,
+    cellId,
+    bpm: Math.max(0, asNumber(raw.bpm, 0)),
+    composite: clamp(asNumber(raw.composite, 0), 0, 100),
+    grade: typeof grade === 'string' && VALID_GRADES.has(grade) ? (grade as Grade) : 'D',
+    evenness: clamp(asNumber(raw.evenness, 0), 0, 100),
+    accuracy: clamp(asNumber(raw.accuracy, 0), 0, 100),
+    xp: Math.max(0, Math.round(asNumber(raw.xp, 0))),
+  };
+}
+
 function coerceSettings(value: unknown): ProfileSettings {
   const raw = asRecord(value);
   const soundMode = raw.soundMode;
@@ -322,6 +413,15 @@ export function coerceProfile(raw: unknown, now: string): Profile {
       )
     : [];
 
+  const attemptLogRaw = data.attemptLog;
+  const attemptLog: AttemptLogEntry[] = [];
+  if (Array.isArray(attemptLogRaw)) {
+    for (const value of attemptLogRaw) {
+      const entry = coerceAttemptLogEntry(value);
+      if (entry !== null) attemptLog.push(entry);
+    }
+  }
+
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     createdAt: asString(data.createdAt, fallback.createdAt),
@@ -333,6 +433,9 @@ export function coerceProfile(raw: unknown, now: string): Profile {
     settings: coerceSettings(data.settings),
     totalAttempts: Math.max(0, Math.floor(asNumber(data.totalAttempts, 0))),
     practiceDays: [...new Set(practiceDays)].sort(),
+    // Oldest first, and trimmed from the front: a file that has grown past the
+    // limit by hand keeps its most recent history, which is the useful half.
+    attemptLog: attemptLog.slice(-ATTEMPT_LOG_LIMIT),
   };
 }
 
@@ -361,6 +464,20 @@ export function withPracticeDay(profile: Profile, day: string): Profile {
   return {
     ...profile,
     practiceDays: [...profile.practiceDays, day].sort(),
+  };
+}
+
+/**
+ * Appends a completed attempt to the log, trimming the oldest entries.
+ *
+ * The cap is enforced here rather than at load, so the file on disk can never
+ * grow past it in the first place. Trimming drops the *oldest* attempts: recent
+ * form is what the charts and the scheduler care about.
+ */
+export function withAttemptLogEntry(profile: Profile, entry: AttemptLogEntry): Profile {
+  return {
+    ...profile,
+    attemptLog: [...profile.attemptLog, entry].slice(-ATTEMPT_LOG_LIMIT),
   };
 }
 

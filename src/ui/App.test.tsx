@@ -16,7 +16,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { App } from './App';
 import { disposeServices } from '../game/services';
 import { useProfileStore } from '../game/profileStore';
-import { createProfile } from '../core/profile/profile';
+import { CURRENT_SCHEMA_VERSION, createProfile } from '../core/profile/profile';
 
 beforeEach(() => {
   // jsdom has no Web Audio, no Web MIDI and no canvas rendering context. The
@@ -134,8 +134,11 @@ describe('App', () => {
       await Promise.resolve();
     });
 
+    // Asserted against the constant rather than a literal: the point is that
+    // the screen reports the version it is actually running, not that the
+    // version is any particular number.
     await waitFor(() => {
-      expect(screen.getByText(/Schema v1/)).toBeDefined();
+      expect(screen.getByText(new RegExp(`Schema v${CURRENT_SCHEMA_VERSION}`))).toBeDefined();
     });
   });
 

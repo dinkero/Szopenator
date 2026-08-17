@@ -14,10 +14,12 @@ import type { DrillInstance } from '../data/drills';
 import { Home } from './screens/Home';
 import { ScaleRunner } from './screens/ScaleRunner';
 import { Settings } from './screens/Settings';
+import { Stats } from './screens/Stats';
 
 type Screen =
   | { readonly name: 'home' }
   | { readonly name: 'settings' }
+  | { readonly name: 'stats' }
   | { readonly name: 'drill'; readonly instance: DrillInstance; readonly isDaily: boolean };
 
 export function App(): React.JSX.Element {
@@ -68,6 +70,9 @@ export function App(): React.JSX.Element {
                   onOpenSettings={() => {
                     setScreen({ name: 'settings' });
                   }}
+                  onOpenStats={() => {
+                    setScreen({ name: 'stats' });
+                  }}
                 />
               </motion.div>
             )}
@@ -84,6 +89,23 @@ export function App(): React.JSX.Element {
                 <ScaleRunner
                   instance={screen.instance}
                   onExit={() => {
+                    setScreen({ name: 'home' });
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {screen.name === 'stats' && (
+              <motion.div
+                key="stats"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="screen-wrapper"
+              >
+                <Stats
+                  onBack={() => {
                     setScreen({ name: 'home' });
                   }}
                 />

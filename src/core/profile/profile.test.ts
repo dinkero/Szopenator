@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ATTEMPT_LOG_LIMIT,
   CURRENT_SCHEMA_VERSION,
   DEFAULT_SETTINGS,
   coerceProfile,
@@ -8,8 +9,10 @@ import {
   importProfile,
   isPersonalBest,
   migrateProfile,
+  withAttemptLogEntry,
   withPracticeDay,
   withRecord,
+  type AttemptLogEntry,
   type DrillRecord,
 } from './profile';
 
@@ -61,7 +64,8 @@ describe('migrateProfile', () => {
     const legacy = { totalXp: 500, streak: { current: 3, longest: 5, lastCompletedDay: null } };
     const result = migrateProfile(legacy, NOW);
 
-    expect(result.applied).toEqual([0]);
+    // Every version in the chain runs, in order.
+    expect(result.applied).toEqual([0, 1]);
     expect(result.reset).toBeNull();
     expect(result.profile.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(result.profile.totalXp).toBe(500);
@@ -79,6 +83,88 @@ describe('migrateProfile', () => {
     expect(result.profile.streak.current).toBe(21);
     expect(result.profile.streak.lastCompletedDay).toBe('2026-01-14');
     expect(result.profile.practiceDays).toEqual(['2026-01-13', '2026-01-14']);
+  });
+
+  it('upgrades a v1 profile to v2 without losing anything earned', () => {
+    // The one migration that matters in practice: a real player's v1 profile.
+    const v1 = {
+      schemaVersion: 1,
+      createdAt: '2025-11-01T09:00:00.000Z',
+      totalXp: 48_200,
+      totalAttempts: 137,
+      streak: { current: 21, longest: 34, lastCompletedDay: '2026-01-14' },
+      cells: {
+        'scaleRunner:0:right': {
+          tier: 'silver',
+          meanComposite: 91.5,
+          attempts: 40,
+          lastPracticedDay: '2026-01-14',
+          bestBpm: 110,
+        },
+      },
+      records: {
+        'scaleRunner:0:right': {
+          bpm: 110,
+          composite: 95.5,
+          grade: 'A',
+          evenness: 89,
+          accuracy: 100,
+          maxCombo: 44,
+          achievedAt: '2026-01-10T20:00:00.000Z',
+        },
+      },
+      settings: { inputLatencyOffsetMs: 18, soundMode: 'appVoiced', countOffBeats: 2 },
+      practiceDays: ['2026-01-12', '2026-01-13', '2026-01-14'],
+    };
+
+    const result = migrateProfile(v1, NOW);
+
+    expect(result.applied).toEqual([1]);
+    expect(result.reset).toBeNull();
+    expect(result.profile.schemaVersion).toBe(2);
+
+    expect(result.profile.totalXp).toBe(48_200);
+    expect(result.profile.totalAttempts).toBe(137);
+    expect(result.profile.streak).toEqual({
+      current: 21,
+      longest: 34,
+      lastCompletedDay: '2026-01-14',
+    });
+    expect(result.profile.cells['scaleRunner:0:right']?.tier).toBe('silver');
+    expect(result.profile.cells['scaleRunner:0:right']?.bestBpm).toBe(110);
+    expect(result.profile.records['scaleRunner:0:right']?.composite).toBe(95.5);
+    expect(result.profile.practiceDays).toEqual(['2026-01-12', '2026-01-13', '2026-01-14']);
+    expect(result.profile.settings.inputLatencyOffsetMs).toBe(18);
+    expect(result.profile.settings.soundMode).toBe('appVoiced');
+    expect(result.profile.settings.countOffBeats).toBe(2);
+    expect(result.profile.createdAt).toBe('2025-11-01T09:00:00.000Z');
+  });
+
+  it('starts the attempt log empty rather than inventing history', () => {
+    // A v1 profile never stored per-attempt history. Fabricating entries from
+    // personal bests would put points on the charts for attempts that never
+    // happened.
+    const v1 = {
+      schemaVersion: 1,
+      totalAttempts: 137,
+      records: { 'scaleRunner:0:right': { bpm: 110, composite: 95.5, grade: 'A' } },
+      practiceDays: ['2026-01-14'],
+    };
+    const result = migrateProfile(v1, NOW);
+
+    expect(result.profile.attemptLog).toEqual([]);
+    // The heatmap still has its history, which is what the player would notice.
+    expect(result.profile.practiceDays).toEqual(['2026-01-14']);
+  });
+
+  it('preserves an attempt log that is already present', () => {
+    const v1 = {
+      schemaVersion: 1,
+      attemptLog: [
+        { at: '2026-01-14T20:00:00.000Z', day: '2026-01-14', cellId: 'a', composite: 80 },
+      ],
+    };
+    expect(migrateProfile(v1, NOW).profile.attemptLog).toHaveLength(1);
   });
 
   it('refuses a profile from a newer build rather than coercing it', () => {
@@ -195,6 +281,115 @@ describe('coerceProfile', () => {
 
   it('survives practiceDays being the wrong type entirely', () => {
     expect(coerceProfile({ practiceDays: 'monday' }, NOW).practiceDays).toEqual([]);
+  });
+});
+
+describe('attempt log', () => {
+  const entry: AttemptLogEntry = {
+    at: '2026-01-15T19:30:00.000Z',
+    day: '2026-01-15',
+    cellId: 'scaleRunner:0:right',
+    bpm: 90,
+    composite: 88.5,
+    grade: 'B',
+    evenness: 80,
+    accuracy: 95,
+    xp: 210,
+  };
+
+  it('starts empty for a new profile', () => {
+    expect(createProfile(NOW).attemptLog).toEqual([]);
+  });
+
+  it('appends in order, oldest first', () => {
+    let profile = withAttemptLogEntry(createProfile(NOW), entry);
+    profile = withAttemptLogEntry(profile, { ...entry, day: '2026-01-16', composite: 91 });
+
+    expect(profile.attemptLog.map((e) => e.day)).toEqual(['2026-01-15', '2026-01-16']);
+  });
+
+  it('keeps repeated attempts on the same day', () => {
+    // Unlike practiceDays, the log is per attempt, not per day.
+    let profile = withAttemptLogEntry(createProfile(NOW), entry);
+    profile = withAttemptLogEntry(profile, entry);
+    expect(profile.attemptLog).toHaveLength(2);
+  });
+
+  it('trims the oldest entries once the cap is reached', () => {
+    let profile = createProfile(NOW);
+    for (let i = 0; i < ATTEMPT_LOG_LIMIT + 25; i += 1) {
+      profile = withAttemptLogEntry(profile, { ...entry, xp: i });
+    }
+
+    expect(profile.attemptLog).toHaveLength(ATTEMPT_LOG_LIMIT);
+    // The newest attempt survives; the oldest are the ones dropped.
+    expect(profile.attemptLog.at(-1)?.xp).toBe(ATTEMPT_LOG_LIMIT + 24);
+    expect(profile.attemptLog[0]?.xp).toBe(25);
+  });
+
+  it('drops a stored entry with no usable day key', () => {
+    const profile = coerceProfile(
+      {
+        attemptLog: [
+          entry,
+          { ...entry, day: 'yesterday' },
+          { ...entry, day: undefined },
+          { ...entry, day: 20_260_115 },
+        ],
+      },
+      NOW
+    );
+    expect(profile.attemptLog).toHaveLength(1);
+  });
+
+  it('drops a stored entry with no cell id', () => {
+    const profile = coerceProfile({ attemptLog: [{ ...entry, cellId: '' }, entry] }, NOW);
+    expect(profile.attemptLog).toHaveLength(1);
+  });
+
+  it('repairs out-of-range numbers rather than dropping the entry', () => {
+    const profile = coerceProfile(
+      {
+        attemptLog: [
+          { ...entry, composite: 5000, accuracy: -10, evenness: Number.NaN, bpm: -90, xp: -5 },
+        ],
+      },
+      NOW
+    );
+    const repaired = profile.attemptLog[0];
+
+    expect(repaired?.composite).toBe(100);
+    expect(repaired?.accuracy).toBe(0);
+    expect(repaired?.evenness).toBe(0);
+    expect(repaired?.bpm).toBe(0);
+    expect(repaired?.xp).toBe(0);
+  });
+
+  it('falls back to grade D for an unknown grade', () => {
+    expect(coerceProfile({ attemptLog: [{ ...entry, grade: 'Z' }] }, NOW).attemptLog[0]?.grade).toBe(
+      'D'
+    );
+  });
+
+  it('synthesises a timestamp from the day when one is missing', () => {
+    const profile = coerceProfile({ attemptLog: [{ ...entry, at: undefined }] }, NOW);
+    expect(profile.attemptLog[0]?.at).toBe('2026-01-15T00:00:00.000Z');
+  });
+
+  it('survives the log being the wrong type entirely', () => {
+    expect(coerceProfile({ attemptLog: 'lots of practice' }, NOW).attemptLog).toEqual([]);
+    expect(coerceProfile({ attemptLog: { a: 1 } }, NOW).attemptLog).toEqual([]);
+  });
+
+  it('caps an oversized stored log, keeping the most recent entries', () => {
+    const oversized = Array.from({ length: ATTEMPT_LOG_LIMIT + 10 }, (_, i) => ({
+      ...entry,
+      xp: i,
+    }));
+    const profile = coerceProfile({ attemptLog: oversized }, NOW);
+
+    expect(profile.attemptLog).toHaveLength(ATTEMPT_LOG_LIMIT);
+    expect(profile.attemptLog.at(-1)?.xp).toBe(ATTEMPT_LOG_LIMIT + 9);
   });
 });
 
