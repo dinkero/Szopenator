@@ -7,12 +7,15 @@
  * app arbitrary text, and it must never be able to corrupt a working profile.
  */
 
-import { useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { exportProfile, importProfile } from '../../core/profile/profile';
+import { APP_VOICED_LATENCY_CEILING_MS } from '../../core/calibration/latency';
 import { useProfileStore } from '../../game/profileStore';
 import { getServices } from '../../game/services';
 import { latencyVerdict } from '../../audio/AudioEngine';
+import { voiceStatusLine, type VoiceSource } from '../../audio/samplePack';
+import { CalibrationWizard } from '../components/CalibrationWizard';
 
 export interface SettingsProps {
   readonly onBack: () => void;
@@ -25,9 +28,22 @@ export function Settings({ onBack }: SettingsProps): React.JSX.Element {
 
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [latency, setLatency] = useState<string | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [voice, setVoice] = useState<VoiceSource>('idle');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const settings = profile.settings;
+
+  // The piano voice reports its own state, so the screen can be honest about
+  // whether a real sample set is installed without probing the disk itself.
+  useEffect(() => {
+    return getServices().sampler.subscribe(setVoice);
+  }, []);
+
+  // How mushy app-voiced mode would actually feel: the calibrated input offset
+  // plus whatever the output buffer costs. Used to recommend, never to forbid.
+  const measuredRoundTripMs = Math.abs(settings.inputLatencyOffsetMs);
+  const appVoicedAdvisable = measuredRoundTripMs <= APP_VOICED_LATENCY_CEILING_MS;
 
   const handleExport = (): void => {
     const blob = new Blob([exportProfile(profile)], { type: 'application/json' });
@@ -97,15 +113,32 @@ export function Settings({ onBack }: SettingsProps): React.JSX.Element {
           <select
             value={settings.soundMode}
             onChange={(event) => {
-              updateSettings({
-                soundMode: event.target.value === 'appVoiced' ? 'appVoiced' : 'hybrid',
-              });
+              const soundMode = event.target.value === 'appVoiced' ? 'appVoiced' : 'hybrid';
+              updateSettings({ soundMode });
+              // Warm the piano voice up when switching in, so the first note of
+              // the next drill is not the one that triggers the load.
+              if (soundMode === 'appVoiced') getServices().sampler.preload();
             }}
           >
             <option value="hybrid">Hybrid — my piano makes the sound</option>
             <option value="appVoiced">Szopenator voices my notes</option>
           </select>
         </label>
+
+        {settings.soundMode === 'appVoiced' && (
+          <>
+            <p className="dim">Piano voice: {voiceStatusLine(voice)}</p>
+            {!appVoicedAdvisable && (
+              // Honest rather than permissive: the player keeps the choice, but
+              // is told plainly that their measured latency will feel mushy.
+              <div className="notice">
+                Your measured offset is {settings.inputLatencyOffsetMs} ms. At that figure your
+                own playing will feel a step behind your fingers — hybrid will feel better, and
+                your scores are corrected either way.
+              </div>
+            )}
+          </>
+        )}
 
         <Toggle
           label="Metronome"
@@ -164,8 +197,21 @@ export function Settings({ onBack }: SettingsProps): React.JSX.Element {
         </label>
         <p className="dim">
           Subtracted from every note before scoring. {latencyVerdict(settings.inputLatencyOffsetMs)}{' '}
-          The guided calibration wizard arrives in the next phase.
+          Measure it rather than guessing — the wizard plays a click and works it out from your
+          playing.
         </p>
+
+        <div className="button-row">
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setWizardOpen(true);
+            }}
+          >
+            Calibrate latency
+          </button>
+        </div>
 
         <label className="setting-row">
           <span>Count-off beats</span>
@@ -227,6 +273,33 @@ export function Settings({ onBack }: SettingsProps): React.JSX.Element {
           {profile.practiceDays.length} practice days
         </p>
       </section>
+
+      <AnimatePresence>
+        {wizardOpen && (
+          <CalibrationWizard
+            open={wizardOpen}
+            currentOffsetMs={settings.inputLatencyOffsetMs}
+            onClose={() => {
+              setWizardOpen(false);
+            }}
+            onApply={(offsetMs) => {
+              updateSettings({ inputLatencyOffsetMs: offsetMs });
+            }}
+            onRecommendSoundMode={(mode) => {
+              // Advice, not action. Switching the player's sound source out from
+              // under them because a measurement came back tight would be a
+              // surprise, and hybrid is the default for good reasons.
+              setMessage({
+                text:
+                  mode === 'appVoiced'
+                    ? 'Your latency is low enough that Szopenator could voice your notes, if you would rather it did.'
+                    : 'Keep your piano voicing your own notes — that path has no latency at all.',
+                ok: true,
+              });
+            }}
+          />
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 }

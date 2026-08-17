@@ -17,6 +17,8 @@ import { keyContext, keyName } from '../../core/theory/scale';
 import type { TimingGrade } from '../../core/scoring/scoring';
 import { useDrillSession } from '../../game/useDrillSession';
 import { useGhostReplay } from '../../game/useGhostReplay';
+import { useAppVoice } from '../../game/useAppVoice';
+import { useProfileStore } from '../../game/profileStore';
 import { getServices } from '../../game/services';
 import type { DrillInstance } from '../../data/drills';
 import { Keyboard } from '../components/Keyboard';
@@ -35,6 +37,7 @@ export interface ScaleRunnerProps {
 export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.Element {
   const session = useDrillSession(instance);
   const services = getServices();
+  const soundMode = useProfileStore((s) => s.profile.settings.soundMode);
   const [showKeyboardHints, setShowKeyboardHints] = useState(true);
 
   // The dismissed celebration is tracked by *which* outcome it belonged to, not
@@ -47,6 +50,11 @@ export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.E
   // because the count-off length is a setting and the two attempts need not
   // share an origin.
   const ghost = useGhostReplay(instance.cellId, session.timeline.firstNoteMs);
+
+  // Voices the player's notes only when they have opted into app-voiced mode.
+  // In hybrid — the default — this does nothing at all and the piano's own sound
+  // remains the zero-latency path.
+  useAppVoice({ soundMode });
 
   // The computer keyboard is the primary input on the development Mac, so it is
   // attached for the whole screen rather than only while playing.
