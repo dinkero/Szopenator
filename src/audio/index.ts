@@ -11,3 +11,5 @@ export * from './Metronome';
 export * from './sfx';
 export * from './AdaptiveMusic';
 export * from './stems';
+export * from './SamplerBank';
+export * from './samplePack';

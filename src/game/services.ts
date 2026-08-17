@@ -19,6 +19,7 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { Metronome } from '../audio/Metronome';
 import { Sfx } from '../audio/sfx';
 import { AdaptiveMusic } from '../audio/AdaptiveMusic';
+import { SamplerBank } from '../audio/SamplerBank';
 
 export interface Services {
   readonly bus: InputBus;
@@ -29,6 +30,15 @@ export interface Services {
   readonly metronome: Metronome;
   readonly sfx: Sfx;
   readonly music: AdaptiveMusic;
+  /**
+   * The piano voice, for demos, ghost replay and app-voiced mode.
+   *
+   * Constructed here but *not* loaded here: `SamplerBank` fetches its samples
+   * lazily on first use and degrades to a synthesised voice when none are
+   * installed, so having it in the singleton set costs nothing at startup and the
+   * drill loop never waits on it.
+   */
+  readonly sampler: SamplerBank;
 }
 
 let services: Services | null = null;
@@ -48,6 +58,7 @@ export function getServices(): Services {
     metronome: new Metronome(audio),
     sfx: new Sfx(audio),
     music: new AdaptiveMusic(audio),
+    sampler: new SamplerBank({ engine: audio }),
   };
 
   return services;
@@ -56,6 +67,7 @@ export function getServices(): Services {
 /** Tears everything down. Used by tests; the app itself lives until exit. */
 export function disposeServices(): void {
   if (services === null) return;
+  services.sampler.dispose();
   services.music.dispose();
   services.sfx.dispose();
   services.metronome.dispose();
