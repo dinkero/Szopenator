@@ -25,7 +25,7 @@ import type { StreakState } from '../progression/streak';
 import { INITIAL_STREAK } from '../progression/streak';
 
 /** Bump this whenever the persisted shape changes, and add a migration. */
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export interface DrillRecord {
   /** Mastery cell id this best belongs to, e.g. `scaleRunner:0:right`. */
@@ -72,6 +72,16 @@ export interface Profile {
   readonly totalAttempts: number;
   /** Day keys on which the player practised, for the calendar heatmap. */
   readonly practiceDays: readonly string[];
+  /**
+   * Skill-tree nodes the player has opened.
+   *
+   * Stored rather than recomputed from the mastery grid on every load, because
+   * unlocks must be sticky: if the tree's requirements are ever retuned, a node
+   * the player was already told they had opened must not silently close again.
+   * `core/progression/skillTree` treats this list as authoritative and only ever
+   * adds to it.
+   */
+  readonly unlockedNodeIds: readonly string[];
 }
 
 export const DEFAULT_SETTINGS: ProfileSettings = {
@@ -98,6 +108,7 @@ export function createProfile(now: string): Profile {
     settings: DEFAULT_SETTINGS,
     totalAttempts: 0,
     practiceDays: [],
+    unlockedNodeIds: [],
   };
 }
 
@@ -122,6 +133,25 @@ export const MIGRATIONS: Readonly<Record<number, Migration>> = {
     schemaVersion: 1,
     // Anything missing is filled by `coerceProfile` immediately afterwards, so
     // a migration only has to handle genuine reshaping.
+  }),
+
+  /**
+   * 1 -> 2: the skill tree gained persisted unlocks.
+   *
+   * Purely additive. Every existing field is spread through untouched, so a
+   * streak, an XP total, a mastery grid and a set of personal bests all survive
+   * verbatim; only `unlockedNodeIds` is introduced, and only when absent. An
+   * existing value is preserved rather than reset, because a profile written by
+   * a build that already had the field must not lose its unlocks to a migration
+   * that was only ever meant to add one.
+   *
+   * The tree re-derives every unlock the current grid justifies on the next
+   * evaluation, so an empty list here costs the player nothing.
+   */
+  1: (profile) => ({
+    ...profile,
+    schemaVersion: 2,
+    unlockedNodeIds: Array.isArray(profile.unlockedNodeIds) ? profile.unlockedNodeIds : [],
   }),
 };
 
@@ -322,6 +352,14 @@ export function coerceProfile(raw: unknown, now: string): Profile {
       )
     : [];
 
+  // Unknown ids are kept rather than dropped: a profile that has been opened by
+  // a newer build and then downgraded should not lose its unlocks, and an id the
+  // tree no longer defines is simply ignored when the tree is evaluated.
+  const unlockedRaw = data.unlockedNodeIds;
+  const unlockedNodeIds = Array.isArray(unlockedRaw)
+    ? unlockedRaw.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+
   return {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     createdAt: asString(data.createdAt, fallback.createdAt),
@@ -333,6 +371,7 @@ export function coerceProfile(raw: unknown, now: string): Profile {
     settings: coerceSettings(data.settings),
     totalAttempts: Math.max(0, Math.floor(asNumber(data.totalAttempts, 0))),
     practiceDays: [...new Set(practiceDays)].sort(),
+    unlockedNodeIds: [...new Set(unlockedNodeIds)].sort(),
   };
 }
 
@@ -361,6 +400,24 @@ export function withPracticeDay(profile: Profile, day: string): Profile {
   return {
     ...profile,
     practiceDays: [...profile.practiceDays, day].sort(),
+  };
+}
+
+/**
+ * Records newly opened skill-tree nodes.
+ *
+ * Additive only — there is deliberately no way to remove an unlock. Returns the
+ * same profile when nothing is new, so a caller can run this on every load
+ * without generating a write on each one.
+ */
+export function withUnlockedNodes(profile: Profile, nodeIds: readonly string[]): Profile {
+  const known = new Set(profile.unlockedNodeIds);
+  const added = nodeIds.filter((id) => !known.has(id));
+  if (added.length === 0) return profile;
+
+  return {
+    ...profile,
+    unlockedNodeIds: [...new Set([...profile.unlockedNodeIds, ...added])].sort(),
   };
 }
 

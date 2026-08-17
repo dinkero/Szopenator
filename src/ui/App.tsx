@@ -14,10 +14,14 @@ import type { DrillInstance } from '../data/drills';
 import { Home } from './screens/Home';
 import { ScaleRunner } from './screens/ScaleRunner';
 import { Settings } from './screens/Settings';
+import { SkillTreeScreen } from './screens/SkillTree';
+import { MasteryGridScreen } from './screens/MasteryGrid';
 
 type Screen =
   | { readonly name: 'home' }
   | { readonly name: 'settings' }
+  | { readonly name: 'skillTree' }
+  | { readonly name: 'mastery' }
   | { readonly name: 'drill'; readonly instance: DrillInstance; readonly isDaily: boolean };
 
 export function App(): React.JSX.Element {
@@ -68,6 +72,12 @@ export function App(): React.JSX.Element {
                   onOpenSettings={() => {
                     setScreen({ name: 'settings' });
                   }}
+                  onOpenSkillTree={() => {
+                    setScreen({ name: 'skillTree' });
+                  }}
+                  onOpenMasteryGrid={() => {
+                    setScreen({ name: 'mastery' });
+                  }}
                 />
               </motion.div>
             )}
@@ -85,6 +95,49 @@ export function App(): React.JSX.Element {
                   instance={screen.instance}
                   onExit={() => {
                     setScreen({ name: 'home' });
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {screen.name === 'skillTree' && (
+              <motion.div
+                key="skillTree"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="screen-wrapper"
+              >
+                <SkillTreeScreen
+                  onBack={() => {
+                    setScreen({ name: 'home' });
+                  }}
+                  onStartDrill={(instance) => {
+                    setScreen({ name: 'drill', instance, isDaily: false });
+                  }}
+                  onOpenMasteryGrid={() => {
+                    setScreen({ name: 'mastery' });
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {screen.name === 'mastery' && (
+              <motion.div
+                key="mastery"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="screen-wrapper"
+              >
+                <MasteryGridScreen
+                  onBack={() => {
+                    setScreen({ name: 'home' });
+                  }}
+                  onStartDrill={(instance) => {
+                    setScreen({ name: 'drill', instance, isDaily: false });
                   }}
                 />
               </motion.div>

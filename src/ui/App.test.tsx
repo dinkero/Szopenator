@@ -16,7 +16,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { App } from './App';
 import { disposeServices } from '../game/services';
 import { useProfileStore } from '../game/profileStore';
-import { createProfile } from '../core/profile/profile';
+import { CURRENT_SCHEMA_VERSION, createProfile } from '../core/profile/profile';
 
 beforeEach(() => {
   // jsdom has no Web Audio, no Web MIDI and no canvas rendering context. The
@@ -134,8 +134,11 @@ describe('App', () => {
       await Promise.resolve();
     });
 
+    // Asserted against the constant rather than a literal: the schema version
+    // is expected to rise, and this test is about the screen rendering it, not
+    // about which version it happens to be.
     await waitFor(() => {
-      expect(screen.getByText(/Schema v1/)).toBeDefined();
+      expect(screen.getByText(new RegExp(`Schema v${CURRENT_SCHEMA_VERSION}`))).toBeDefined();
     });
   });
 
@@ -155,6 +158,82 @@ describe('App', () => {
     await waitFor(() => {
       const select = screen.getByDisplayValue(/my piano makes the sound/i);
       expect(select).toBeDefined();
+    });
+  });
+
+  it('navigates into the skill tree and back out', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Skill tree').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Foundation')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('← Back').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+  });
+
+  it('navigates into the mastery grid and back out', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Mastery').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Mastery grid')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('← Back').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+  });
+
+  it('starts a drill straight from a mastery grid cell', async () => {
+    // One tap from a cell into the exact drill that fills it (plan §6).
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Mastery').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Mastery grid')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByRole('button', { name: /Start G major, right hand/ }).click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Ready?')).toBeDefined();
     });
   });
 

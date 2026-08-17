@@ -1,0 +1,313 @@
+import { describe, expect, it } from 'vitest';
+import { circleOfFifths } from '../core/theory/scale';
+import { cellId, type MasteryCell, type MasteryTier } from '../core/progression/mastery';
+import { SCALE_RUNNER_ID, STARTER_KEYS } from './drills';
+import {
+  FLAT_KEYS,
+  SHARP_KEYS,
+  SKILL_BRANCHES,
+  SKILL_TREE,
+  builtDrillIds,
+  findSkillNode,
+  masteryEntries,
+  nodesInBranch,
+  skillTreeView,
+  unlockedKeys,
+} from './skillTree';
+
+function cell(tonic: number, hand: string, tier: MasteryTier): MasteryCell {
+  return {
+    id: cellId(SCALE_RUNNER_ID, tonic, hand),
+    tier,
+    meanComposite: 90,
+    attempts: 3,
+    lastPracticedDay: '2026-01-15',
+    bestBpm: 100,
+  };
+}
+
+/** Bronze in both hands for a list of keys. */
+function bronzeIn(tonics: readonly number[]): MasteryCell[] {
+  return tonics.flatMap((tonic) => [cell(tonic, 'right', 'bronze'), cell(tonic, 'left', 'bronze')]);
+}
+
+describe('tree structure', () => {
+  it('covers all six branches from the plan', () => {
+    expect(SKILL_BRANCHES.map((b) => b.id)).toEqual([
+      'foundation',
+      'scales',
+      'harmony',
+      'blues',
+      'songcraft',
+      'ear',
+    ]);
+  });
+
+  it('gives every branch at least one node', () => {
+    for (const branch of SKILL_BRANCHES) {
+      expect(nodesInBranch(branch.id).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('assigns every node to a real branch', () => {
+    const branchIds = new Set(SKILL_BRANCHES.map((b) => b.id));
+    for (const node of SKILL_TREE) {
+      expect(branchIds.has(node.branchId)).toBe(true);
+    }
+  });
+
+  it('uses unique node ids', () => {
+    expect(new Set(SKILL_TREE.map((n) => n.id)).size).toBe(SKILL_TREE.length);
+  });
+
+  it('points every prerequisite at a node that exists', () => {
+    // A dangling prerequisite would lock a node permanently with no way to see why.
+    const ids = new Set(SKILL_TREE.map((n) => n.id));
+    for (const node of SKILL_TREE) {
+      for (const required of node.requires) {
+        expect(ids.has(required)).toBe(true);
+      }
+    }
+  });
+
+  it('has no dependency cycles', () => {
+    const requires = new Map(SKILL_TREE.map((n) => [n.id, n.requires]));
+    const state = new Map<string, 'open' | 'done'>();
+
+    const walk = (id: string): void => {
+      const seen = state.get(id);
+      if (seen === 'done') return;
+      expect(seen).not.toBe('open');
+      state.set(id, 'open');
+      for (const next of requires.get(id) ?? []) walk(next);
+      state.set(id, 'done');
+    };
+
+    for (const node of SKILL_TREE) walk(node.id);
+  });
+
+  it('gives every node a name and a summary', () => {
+    for (const node of SKILL_TREE) {
+      expect(node.name.length).toBeGreaterThan(0);
+      expect(node.summary.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('has at least one node open from the very start', () => {
+    // A tree where nothing is open on a fresh profile is a wall, not a map.
+    const view = skillTreeView([], []);
+    expect(view.summary.unlocked).toBeGreaterThan(0);
+  });
+
+  it('finds a node by id and returns undefined for an unknown one', () => {
+    expect(findSkillNode('foundation.geography')?.branchId).toBe('foundation');
+    expect(findSkillNode('nope')).toBeUndefined();
+  });
+});
+
+describe('honesty about drills that do not exist', () => {
+  it('only ships Scale Runner', () => {
+    // If this fails a new drill has landed, and the availability flags below
+    // need revisiting rather than the test being relaxed.
+    expect([...builtDrillIds()]).toEqual([SCALE_RUNNER_ID]);
+  });
+
+  it('never marks a node playable unless Scale Runner can actually fill it', () => {
+    const built = builtDrillIds();
+    for (const node of SKILL_TREE) {
+      if (node.availability !== 'playable') continue;
+      for (const requirement of node.requirements) {
+        if (requirement.drillId === null) continue;
+        expect(built.has(requirement.drillId)).toBe(true);
+      }
+    }
+  });
+
+  it('marks every harmony, blues, songcraft and ear node as coming later', () => {
+    // Those branches need drills 2–6, which are gated behind Scale Runner
+    // feeling great on real hardware.
+    for (const node of SKILL_TREE) {
+      if (['harmony', 'blues', 'songcraft', 'ear'].includes(node.branchId)) {
+        expect(node.availability).toBe('comingLater');
+      }
+    }
+  });
+
+  it('never reports an unbuilt node as startable, even when it is open', () => {
+    const everything = circleOfFifths().flatMap((tonic) => [
+      cell(tonic, 'right', 'gold'),
+      cell(tonic, 'left', 'gold'),
+    ]);
+    const view = skillTreeView(everything, []);
+
+    for (const node of SKILL_TREE) {
+      if (node.availability === 'comingLater') {
+        expect(view.byId.get(node.id)?.startable).toBe(false);
+      }
+    }
+  });
+
+  it('explains an open-but-unbuilt node as coming later rather than as a dead end', () => {
+    const view = skillTreeView([], []);
+    const status = view.byId.get('harmony.triads');
+
+    expect(status).toBeDefined();
+    expect(status?.requirementSummary.length).toBeGreaterThan(0);
+    expect(status?.requirementSummary.toLowerCase()).not.toContain('never');
+  });
+});
+
+describe('requirements', () => {
+  it('gates on mastery stars only, never on XP or level', () => {
+    for (const node of SKILL_TREE) {
+      for (const requirement of node.requirements) {
+        expect(['stars', 'keys']).toContain(requirement.kind);
+      }
+    }
+  });
+
+  it('gives every locked or available node something actionable to read', () => {
+    const view = skillTreeView([], []);
+    for (const status of view.statuses) {
+      if (status.state === 'unlocked') continue;
+      expect(status.requirementSummary.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('never mentions staves or clefs', () => {
+    // No staff notation in v1, on any screen, in any tooltip.
+    const view = skillTreeView([], []);
+    for (const status of view.statuses) {
+      expect(status.requirementSummary).not.toMatch(/stave|staff|clef/i);
+    }
+    for (const node of SKILL_TREE) {
+      expect(`${node.name} ${node.summary}`).not.toMatch(/stave|staff notation|clef/i);
+    }
+  });
+
+  it('never uses the Polish H for B natural', () => {
+    const view = skillTreeView([], []);
+    for (const status of view.statuses) {
+      expect(status.requirementSummary).not.toMatch(/\bH\s+major\b/);
+    }
+  });
+
+  it('spells the flat keys with flats in its requirement text', () => {
+    const summary = skillTreeView([], []).byId.get('scales.flatKeys')?.requirementSummary ?? '';
+    expect(summary).toContain('Bb major');
+    expect(summary).toContain('Eb major');
+    expect(summary).not.toContain('A# major');
+  });
+});
+
+describe('unlock progression', () => {
+  it('opens the starter-keys node once C, G and F are bronze', () => {
+    const view = skillTreeView(bronzeIn(STARTER_KEYS), []);
+    expect(view.byId.get('foundation.threeKeys')?.state).toBe('unlocked');
+  });
+
+  it('keeps the starter-keys node closed when one key is missing', () => {
+    const view = skillTreeView(bronzeIn([0, 7]), []);
+    const status = view.byId.get('foundation.threeKeys');
+
+    expect(status?.state).toBe('available');
+    expect(status?.requirementSummary).toContain('F major');
+  });
+
+  it('locks the sharp-keys node behind the starter keys', () => {
+    const view = skillTreeView([], []);
+    expect(view.byId.get('scales.sharpKeys')?.state).toBe('locked');
+    expect(view.byId.get('scales.sharpKeys')?.blockedBy).toContain('C, G and F');
+  });
+
+  it('opens the sharp-keys node once the starters and the sharps are bronze', () => {
+    const view = skillTreeView(bronzeIn([...STARTER_KEYS, ...SHARP_KEYS]), []);
+    expect(view.byId.get('scales.sharpKeys')?.state).toBe('unlocked');
+  });
+
+  it('needs both hands for the both-hands node', () => {
+    const rightOnly = STARTER_KEYS.map((tonic) => cell(tonic, 'right', 'bronze'));
+    const view = skillTreeView(rightOnly, []);
+
+    expect(view.byId.get('foundation.bothHands')?.state).not.toBe('unlocked');
+    expect(view.byId.get('foundation.bothHands')?.requirementSummary).toContain('both hands');
+  });
+
+  it('opens all twelve keys once every key is bronze', () => {
+    const view = skillTreeView(bronzeIn(circleOfFifths()), []);
+    expect(view.byId.get('scales.twelveKeys')?.state).toBe('unlocked');
+  });
+
+  it('does not open the gold node from bronze stars alone', () => {
+    const view = skillTreeView(bronzeIn(circleOfFifths()), []);
+    expect(view.byId.get('scales.goldStandard')?.state).not.toBe('unlocked');
+  });
+
+  it('opens the gold node with four golds and the tempo node behind it', () => {
+    const cells = [
+      ...bronzeIn(circleOfFifths()),
+      ...[0, 7, 5, 2].flatMap((tonic) => [
+        cell(tonic, 'right', 'gold'),
+        cell(tonic, 'left', 'gold'),
+      ]),
+    ];
+    const view = skillTreeView(cells, []);
+
+    expect(view.byId.get('scales.upTempo')?.state).toBe('unlocked');
+    expect(view.byId.get('scales.goldStandard')?.state).toBe('unlocked');
+  });
+
+  it('honours a persisted unlock the current grid would not justify', () => {
+    const view = skillTreeView([], ['scales.goldStandard']);
+    expect(view.byId.get('scales.goldStandard')?.state).toBe('unlocked');
+  });
+
+  it('summarises the tree', () => {
+    const view = skillTreeView([], []);
+    expect(view.summary.total).toBe(SKILL_TREE.length);
+    expect(view.summary.unlocked + view.summary.available + view.summary.locked).toBe(
+      SKILL_TREE.length
+    );
+  });
+});
+
+describe('masteryEntries', () => {
+  it('splits cell ids into coordinates', () => {
+    const entries = masteryEntries([cell(10, 'left', 'silver')]);
+    expect(entries[0]).toEqual({
+      drillId: SCALE_RUNNER_ID,
+      tonic: 10,
+      hand: 'left',
+      tier: 'silver',
+    });
+  });
+
+  it('handles an empty grid', () => {
+    expect(masteryEntries([])).toEqual([]);
+  });
+});
+
+describe('unlockedKeys', () => {
+  it('starts with C, G and F', () => {
+    expect(unlockedKeys([]).sort((a, b) => a - b)).toEqual([...STARTER_KEYS].sort((a, b) => a - b));
+  });
+
+  it('widens with the sharp-keys node', () => {
+    const keys = unlockedKeys(['scales.sharpKeys']);
+    for (const key of SHARP_KEYS) expect(keys).toContain(key);
+  });
+
+  it('widens with the flat-keys node', () => {
+    const keys = unlockedKeys(['scales.flatKeys']);
+    for (const key of FLAT_KEYS) expect(keys).toContain(key);
+  });
+
+  it('opens all twelve at the twelve-keys node', () => {
+    expect(unlockedKeys(['scales.twelveKeys'])).toHaveLength(12);
+  });
+
+  it('never returns duplicates', () => {
+    const keys = unlockedKeys(['scales.sharpKeys', 'scales.flatKeys']);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+});

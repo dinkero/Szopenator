@@ -25,9 +25,16 @@ import { MidiControls } from '../components/MidiPanel';
 export interface HomeProps {
   readonly onStartDrill: (instance: DrillInstance, isDaily: boolean) => void;
   readonly onOpenSettings: () => void;
+  readonly onOpenSkillTree: () => void;
+  readonly onOpenMasteryGrid: () => void;
 }
 
-export function Home({ onStartDrill, onOpenSettings }: HomeProps): React.JSX.Element {
+export function Home({
+  onStartDrill,
+  onOpenSettings,
+  onOpenSkillTree,
+  onOpenMasteryGrid,
+}: HomeProps): React.JSX.Element {
   const profile = useProfileStore((s) => s.profile);
   const decayOnLoad = useProfileStore((s) => s.decayOnLoad);
   const loadNotice = useProfileStore((s) => s.loadNotice);
@@ -56,6 +63,14 @@ export function Home({ onStartDrill, onOpenSettings }: HomeProps): React.JSX.Ele
         </div>
         <div className="home-header-right">
           <MidiControls />
+          <div className="home-nav">
+            <button type="button" onClick={onOpenSkillTree}>
+              Skill tree
+            </button>
+            <button type="button" onClick={onOpenMasteryGrid}>
+              Mastery
+            </button>
+          </div>
           <button type="button" onClick={onOpenSettings}>
             Settings
           </button>

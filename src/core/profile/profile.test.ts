@@ -10,6 +10,7 @@ import {
   migrateProfile,
   withPracticeDay,
   withRecord,
+  withUnlockedNodes,
   type DrillRecord,
 } from './profile';
 
@@ -61,7 +62,7 @@ describe('migrateProfile', () => {
     const legacy = { totalXp: 500, streak: { current: 3, longest: 5, lastCompletedDay: null } };
     const result = migrateProfile(legacy, NOW);
 
-    expect(result.applied).toEqual([0]);
+    expect(result.applied).toEqual([0, 1]);
     expect(result.reset).toBeNull();
     expect(result.profile.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(result.profile.totalXp).toBe(500);
@@ -102,6 +103,151 @@ describe('migrateProfile', () => {
     for (const input of hostile) {
       expect(() => migrateProfile(input, NOW)).not.toThrow();
     }
+  });
+});
+
+describe('migration 1 -> 2 (skill-tree unlocks)', () => {
+  /**
+   * A realistic version 1 profile: a player 21 days into a streak with real XP,
+   * a partly-filled mastery grid and a personal best. Nothing about adding
+   * skill-tree unlocks may cost them any of it.
+   */
+  const v1Profile = {
+    schemaVersion: 1,
+    createdAt: '2025-12-01T09:00:00.000Z',
+    updatedAt: '2026-01-14T21:30:00.000Z',
+    totalXp: 18_420,
+    streak: { current: 21, longest: 34, lastCompletedDay: '2026-01-14' },
+    cells: {
+      'scaleRunner:0:right': {
+        id: 'scaleRunner:0:right',
+        tier: 'gold',
+        meanComposite: 96.5,
+        attempts: 27,
+        lastPracticedDay: '2026-01-14',
+        bestBpm: 120,
+      },
+      'scaleRunner:7:left': {
+        id: 'scaleRunner:7:left',
+        tier: 'bronze',
+        meanComposite: 81.25,
+        attempts: 6,
+        lastPracticedDay: '2026-01-12',
+        bestBpm: 80,
+      },
+    },
+    records: {
+      'scaleRunner:0:right': {
+        cellId: 'scaleRunner:0:right',
+        bpm: 120,
+        composite: 98.2,
+        grade: 'S',
+        evenness: 91,
+        accuracy: 100,
+        maxCombo: 30,
+        achievedAt: '2026-01-10T18:00:00.000Z',
+      },
+    },
+    settings: {
+      inputLatencyOffsetMs: 14,
+      soundMode: 'appVoiced',
+      metronomeEnabled: true,
+      adaptiveMusicEnabled: false,
+      sfxEnabled: true,
+      masterVolume: 0.75,
+      preferredMidiDeviceId: 'p145-usb',
+      countOffBeats: 4,
+    },
+    totalAttempts: 133,
+    practiceDays: ['2026-01-12', '2026-01-13', '2026-01-14'],
+  };
+
+  it('applies exactly the 1 -> 2 migration', () => {
+    const result = migrateProfile(v1Profile, NOW);
+    expect(result.applied).toEqual([1]);
+    expect(result.reset).toBeNull();
+    expect(result.profile.schemaVersion).toBe(2);
+  });
+
+  it('introduces an empty unlock list', () => {
+    // The tree re-derives every unlock the grid justifies, so starting empty
+    // costs the player nothing.
+    expect(migrateProfile(v1Profile, NOW).profile.unlockedNodeIds).toEqual([]);
+  });
+
+  it('does not lose the streak', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.streak).toEqual({
+      current: 21,
+      longest: 34,
+      lastCompletedDay: '2026-01-14',
+    });
+  });
+
+  it('does not lose XP, attempts or practice days', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.totalXp).toBe(18_420);
+    expect(profile.totalAttempts).toBe(133);
+    expect(profile.practiceDays).toEqual(['2026-01-12', '2026-01-13', '2026-01-14']);
+  });
+
+  it('does not lose mastery cells or their tiers', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+
+    expect(Object.keys(profile.cells)).toHaveLength(2);
+    expect(profile.cells['scaleRunner:0:right']).toEqual({
+      id: 'scaleRunner:0:right',
+      tier: 'gold',
+      meanComposite: 96.5,
+      attempts: 27,
+      lastPracticedDay: '2026-01-14',
+      bestBpm: 120,
+    });
+    expect(profile.cells['scaleRunner:7:left']?.tier).toBe('bronze');
+  });
+
+  it('does not lose personal bests', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.records['scaleRunner:0:right']).toEqual(v1Profile.records['scaleRunner:0:right']);
+  });
+
+  it('does not reinterpret existing settings, including the latency offset', () => {
+    // Silently resetting a measured latency offset would invalidate every
+    // stored personal best.
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.settings).toEqual(v1Profile.settings);
+  });
+
+  it('preserves createdAt so the profile keeps its history', () => {
+    expect(migrateProfile(v1Profile, NOW).profile.createdAt).toBe('2025-12-01T09:00:00.000Z');
+  });
+
+  it('changes nothing but the version and the new field', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    const { schemaVersion: _v, unlockedNodeIds: _u, ...rest } = profile;
+    const { schemaVersion: _v1, ...originalRest } = v1Profile;
+
+    expect(rest).toEqual(originalRest);
+  });
+
+  it('keeps unlocks that a build with the field already wrote', () => {
+    const withUnlocks = { ...v1Profile, unlockedNodeIds: ['foundation.geography'] };
+    expect(migrateProfile(withUnlocks, NOW).profile.unlockedNodeIds).toEqual([
+      'foundation.geography',
+    ]);
+  });
+
+  it('repairs a malformed unlock list rather than failing to load', () => {
+    const broken = { ...v1Profile, unlockedNodeIds: 'foundation.geography' };
+    expect(migrateProfile(broken, NOW).profile.unlockedNodeIds).toEqual([]);
+  });
+
+  it('is idempotent: a migrated profile does not migrate again', () => {
+    const once = migrateProfile(v1Profile, NOW);
+    const twice = migrateProfile(JSON.parse(JSON.stringify(once.profile)), NOW);
+
+    expect(twice.applied).toEqual([]);
+    expect(twice.profile).toEqual(once.profile);
   });
 });
 
@@ -195,6 +341,79 @@ describe('coerceProfile', () => {
 
   it('survives practiceDays being the wrong type entirely', () => {
     expect(coerceProfile({ practiceDays: 'monday' }, NOW).practiceDays).toEqual([]);
+  });
+
+  it('keeps unlocked node ids, de-duplicated and sorted', () => {
+    const profile = coerceProfile(
+      { unlockedNodeIds: ['scales.sharpKeys', 'foundation.geography', 'scales.sharpKeys'] },
+      NOW
+    );
+    expect(profile.unlockedNodeIds).toEqual(['foundation.geography', 'scales.sharpKeys']);
+  });
+
+  it('drops non-string and empty unlock ids', () => {
+    const profile = coerceProfile({ unlockedNodeIds: ['ok', 42, null, '', {}] }, NOW);
+    expect(profile.unlockedNodeIds).toEqual(['ok']);
+  });
+
+  it('keeps an unlock id the current tree does not define', () => {
+    // A profile opened by a newer build and then downgraded must not lose its
+    // unlocks; an unknown id is simply ignored when the tree is evaluated.
+    expect(coerceProfile({ unlockedNodeIds: ['branch.fromTheFuture'] }, NOW).unlockedNodeIds).toEqual(
+      ['branch.fromTheFuture']
+    );
+  });
+
+  it('defaults the unlock list to empty', () => {
+    expect(coerceProfile({}, NOW).unlockedNodeIds).toEqual([]);
+  });
+});
+
+describe('withUnlockedNodes', () => {
+  it('records a new unlock', () => {
+    const profile = withUnlockedNodes(createProfile(NOW), ['foundation.geography']);
+    expect(profile.unlockedNodeIds).toEqual(['foundation.geography']);
+  });
+
+  it('returns the same object when nothing is new', () => {
+    // Called on every load, so it must not generate a write each time.
+    const once = withUnlockedNodes(createProfile(NOW), ['a']);
+    expect(withUnlockedNodes(once, ['a'])).toBe(once);
+  });
+
+  it('returns the same object for an empty list', () => {
+    const profile = createProfile(NOW);
+    expect(withUnlockedNodes(profile, [])).toBe(profile);
+  });
+
+  it('merges without duplicating', () => {
+    let profile = withUnlockedNodes(createProfile(NOW), ['a', 'b']);
+    profile = withUnlockedNodes(profile, ['b', 'c']);
+    expect(profile.unlockedNodeIds).toEqual(['a', 'b', 'c']);
+  });
+
+  it('never removes an unlock', () => {
+    // Re-locking a node the player was told they had opened is the one thing
+    // this must never do.
+    const profile = withUnlockedNodes(createProfile(NOW), ['a', 'b']);
+    expect(withUnlockedNodes(profile, ['c']).unlockedNodeIds).toContain('a');
+  });
+
+  it('leaves the rest of the profile untouched', () => {
+    const original = withRecord(createProfile(NOW), {
+      cellId: 'scaleRunner:0:right',
+      bpm: 100,
+      composite: 92,
+      grade: 'A',
+      evenness: 88,
+      accuracy: 100,
+      maxCombo: 20,
+      achievedAt: NOW,
+    });
+    const updated = withUnlockedNodes(original, ['a']);
+
+    expect(updated.records).toEqual(original.records);
+    expect(updated.totalXp).toBe(original.totalXp);
   });
 });
 
