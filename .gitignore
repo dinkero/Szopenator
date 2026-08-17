@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build output
+out/
+dist/
+release/
+coverage/
+*.tsbuildinfo
+
+# Environment / editor
+.env
+.env.*
+.DS_Store
+.vscode/
+.idea/
+
+# Copyrighted source material — reference only, never committed
+*.pdf

@@ -1,0 +1,38 @@
+appId: com.szopenator.app
+productName: Szopenator
+copyright: Copyright © 2026
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - out/**/*
+  - '!**/*.map'
+
+# The 12 play-along MP3s and the source PDF are reference material only.
+# They are never packaged.
+asar: true
+
+win:
+  # Unsigned builds trigger Windows SmartScreen on first run.
+  # The user must click "More info" -> "Run anyway".
+  # A code-signing certificate would remove this; deferred.
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Szopenator
+
+portable:
+  artifactName: Szopenator-${version}-portable.exe

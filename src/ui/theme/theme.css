@@ -1,0 +1,237 @@
+/*
+ * Cyberpunk base theme.
+ *
+ * Deliberately kept to a flat set of CSS custom properties so the Frontend
+ * Designer agent can re-skin the whole app by editing this block alone.
+ * Component styles must consume these variables, never raw hex values.
+ */
+
+:root {
+  /* Surfaces — near-black with a blue cast, not pure grey */
+  --bg-void: #05060f;
+  --bg-deep: #0a0d1c;
+  --bg-panel: #111529;
+  --bg-panel-raised: #181d38;
+  --bg-inset: #070915;
+
+  /* Neon accents */
+  --neon-cyan: #22e7ff;
+  --neon-magenta: #ff2ea6;
+  --neon-lime: #9cff2e;
+  --neon-amber: #ffb62e;
+  --neon-violet: #a86bff;
+
+  /* Semantic */
+  --accent-primary: var(--neon-cyan);
+  --accent-secondary: var(--neon-magenta);
+  --ok: var(--neon-lime);
+  --warn: var(--neon-amber);
+  --bad: #ff4d5e;
+
+  /* Timing-grade colours — used by the lane, the HUD and the results card.
+     Keep these in sync with core/scoring's TimingGrade union. */
+  --grade-perfect: var(--neon-cyan);
+  --grade-great: var(--neon-lime);
+  --grade-good: var(--neon-amber);
+  --grade-miss: var(--bad);
+  --grade-ghost: var(--neon-violet);
+
+  /* Mastery tiers */
+  --tier-bronze: #cd7f45;
+  --tier-silver: #cfd8e3;
+  --tier-gold: #ffd24a;
+
+  /* Text */
+  --text-bright: #f2f6ff;
+  --text-normal: #c3cbe0;
+  --text-dim: #7c87a6;
+  --text-faint: #4a5372;
+
+  /* Lines */
+  --line-subtle: rgba(140, 160, 210, 0.14);
+  --line-strong: rgba(140, 160, 210, 0.3);
+
+  /* Glow */
+  --glow-sm: 0 0 6px currentColor;
+  --glow-md: 0 0 14px currentColor;
+  --glow-lg: 0 0 28px currentColor;
+
+  /* Type */
+  --font-display: 'Rajdhani', 'Eurostile', 'Bahnschrift', system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', ui-monospace, monospace;
+
+  /* Rhythm */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+
+  /* Combo intensity: driven from JS as the combo tiers escalate (plan §6).
+     0 = clean, 1 = maximum saturation/bloom. */
+  --combo-intensity: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg-void);
+  color: var(--text-normal);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The animated background. One element, GPU-cheap: two drifting radial
+   gradients plus a scanline overlay. Intensity rises with the combo. */
+.bg-grid {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 70% 50% at 20% 0%,
+      rgba(34, 231, 255, calc(0.1 + 0.14 * var(--combo-intensity))),
+      transparent 60%
+    ),
+    radial-gradient(
+      ellipse 60% 50% at 85% 100%,
+      rgba(255, 46, 166, calc(0.08 + 0.14 * var(--combo-intensity))),
+      transparent 60%
+    ),
+    var(--bg-void);
+}
+
+.bg-grid::before {
+  content: '';
+  position: absolute;
+  inset: -50%;
+  background-image:
+    linear-gradient(var(--line-subtle) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line-subtle) 1px, transparent 1px);
+  background-size: 56px 56px;
+  transform: perspective(420px) rotateX(62deg);
+  transform-origin: 50% 100%;
+  opacity: calc(0.35 + 0.35 * var(--combo-intensity));
+  animation: grid-drift 14s linear infinite;
+}
+
+@keyframes grid-drift {
+  from {
+    background-position:
+      0 0,
+      0 0;
+  }
+  to {
+    background-position:
+      0 56px,
+      56px 0;
+  }
+}
+
+/* Fine scanlines, barely visible — sells the CRT look without hurting text. */
+.bg-grid::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.16) 3px
+  );
+  mix-blend-mode: multiply;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-bright);
+  margin: 0;
+}
+
+button {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-bright);
+  background: var(--bg-panel-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3) var(--sp-5);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease,
+    transform 80ms ease;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 14px rgba(34, 231, 255, 0.3);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  color: var(--text-faint);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--sp-5);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Respect the OS reduced-motion setting: all celebrations are skippable and
+   nothing decorative should move if the user asked for stillness. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,10 @@
+node_modules
+out
+release
+dist
+coverage
+.kilo
+package-lock.json
+*.mp3
+*.pdf
+*.rtf
