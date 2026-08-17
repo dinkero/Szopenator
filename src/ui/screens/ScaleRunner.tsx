@@ -1,0 +1,242 @@
+/**
+ * Scale Runner — the Phase 1 drill.
+ *
+ * Falling-note lane above an 88-key diagram, prescribed finger numbers on each
+ * block, count-off, live combo and evenness HUD, adaptive music, pause/retry,
+ * and a results card.
+ *
+ * The lane is deliberately cropped to the notes the exercise actually uses plus
+ * a little margin. Showing all 88 keys during a one-octave drill would make each
+ * note block four pixels wide and the finger numbers unreadable.
+ */
+
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { clampToPiano } from '../../core/theory/pitch';
+import { keyContext, keyName } from '../../core/theory/scale';
+import type { TimingGrade } from '../../core/scoring/scoring';
+import { useDrillSession } from '../../game/useDrillSession';
+import { getServices } from '../../game/services';
+import type { DrillInstance } from '../../data/drills';
+import { Keyboard } from '../components/Keyboard';
+import { NoteLane } from '../components/NoteLane';
+import { ComboCounter, CountOff, EvennessRibbon, LiveStats, StemIndicator } from '../components/Hud';
+import { ResultsCard } from '../components/ResultsCard';
+import { MidiControls } from '../components/MidiPanel';
+
+export interface ScaleRunnerProps {
+  readonly instance: DrillInstance;
+  readonly onExit: () => void;
+}
+
+export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.Element {
+  const session = useDrillSession(instance);
+  const services = getServices();
+  const [showKeyboardHints, setShowKeyboardHints] = useState(true);
+
+  // The computer keyboard is the primary input on the development Mac, so it is
+  // attached for the whole screen rather than only while playing.
+  useEffect(() => {
+    services.keyboard.attach();
+    return () => {
+      services.keyboard.detach();
+    };
+  }, [services]);
+
+  // Crop the lane and diagram to the exercise's range plus a margin, so blocks
+  // stay wide enough to carry a finger number.
+  const range = useMemo(() => {
+    const notes = session.timeline.notes.map((n) => n.note);
+    const low = notes.length > 0 ? Math.min(...notes) : 60;
+    const high = notes.length > 0 ? Math.max(...notes) : 72;
+    return {
+      from: clampToPiano(low - 5),
+      to: clampToPiano(high + 5),
+    };
+  }, [session.timeline]);
+
+  // Timeline index -> resolved grade, for colouring struck blocks in the lane.
+  const resolved = useMemo(() => {
+    const map = new Map<number, TimingGrade>();
+    for (const hit of session.recentHits) map.set(hit.noteIndex, hit.timing);
+    return map;
+  }, [session.recentHits]);
+
+  const scaleNotes = useMemo(
+    () => session.timeline.notes.map((n) => n.note),
+    [session.timeline]
+  );
+
+  // The next note the player owes, highlighted on the diagram.
+  const targetNotes = useMemo(() => {
+    if (session.phase !== 'playing') return [];
+    const next = session.timeline.notes.find((n) => !resolved.has(n.index));
+    return next === undefined ? [] : [next.note];
+  }, [session.phase, session.timeline, resolved]);
+
+  const key = keyContext(instance.tonic, 'major');
+  const isRunning = session.phase === 'playing' || session.phase === 'countOff';
+
+  return (
+    <div className="screen scale-runner">
+      <header className="drill-header">
+        <div>
+          <button type="button" className="ghost-button" onClick={onExit}>
+            ← Back
+          </button>
+          <h1>
+            {keyName(key)} major · {instance.hand === 'right' ? 'Right hand' : 'Left hand'}
+          </h1>
+          <div className="dim">
+            {instance.subdivision} notes · {instance.bpm} bpm · {instance.octaves} octave
+            {instance.octaves > 1 ? 's' : ''}
+          </div>
+        </div>
+
+        <div className="drill-header-right">
+          <MidiControls />
+          {session.phase === 'playing' && (
+            <button type="button" onClick={session.pause}>
+              Pause
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="drill-stage">
+        <aside className="drill-hud">
+          <ComboCounter combo={session.live.combo} maxCombo={session.live.maxCombo} />
+          <StemIndicator combo={session.live.combo} />
+          <LiveStats live={session.live} totalNotes={session.timeline.notes.length} />
+        </aside>
+
+        <div className="lane-column">
+          <div className="lane-frame">
+            <NoteLane
+              timeline={session.timeline}
+              elapsedMs={session.elapsedMs}
+              resolved={resolved}
+              fromNote={range.from}
+              toNote={range.to}
+              active={isRunning}
+            />
+
+            <AnimatePresence>
+              {session.phase === 'countOff' && (
+                <CountOff
+                  beat={session.countOffBeat}
+                  totalBeats={session.timeline.spec.countOffBeats}
+                />
+              )}
+            </AnimatePresence>
+
+            {session.phase === 'idle' && (
+              <div className="lane-overlay">
+                <motion.div
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="start-prompt"
+                >
+                  <h2>Ready?</h2>
+                  <p className="dim">
+                    One bar of count-off, then play the scale up and back down. Finger numbers
+                    ride on each note.
+                  </p>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      void session.start();
+                    }}
+                  >
+                    Start
+                  </button>
+                </motion.div>
+              </div>
+            )}
+
+            {session.phase === 'paused' && (
+              <div className="lane-overlay">
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="start-prompt">
+                  <h2>Paused</h2>
+                  {/* Honest about why resume restarts: the timeline is absolute,
+                      so a mid-phrase resume would mark every remaining note late. */}
+                  <p className="dim">
+                    Timing is measured from the count-off, so picking up mid-phrase would score
+                    every remaining note late. This one starts fresh.
+                  </p>
+                  <div className="button-row">
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => {
+                        void session.retry();
+                      }}
+                    >
+                      Run it again
+                    </button>
+                    <button type="button" onClick={onExit}>
+                      Leave
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+            )}
+          </div>
+
+          <Keyboard
+            fromNote={range.from}
+            toNote={range.to}
+            heldNotes={session.heldNotes}
+            targetNotes={targetNotes}
+            scaleNotes={scaleNotes}
+            spelling={key.spelling}
+            showLabels
+            height={104}
+            onPress={(note) => {
+              services.keyboard.pressNote(note);
+            }}
+            onRelease={(note) => {
+              services.keyboard.releaseNoteFromMouse(note);
+            }}
+          />
+
+          <EvennessRibbon velocities={session.live.velocities} />
+
+          {showKeyboardHints && (
+            <div className="keyboard-hint dim">
+              No piano attached? Play with{' '}
+              <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>V</kbd> <kbd>B</kbd> <kbd>N</kbd>{' '}
+              <kbd>M</kbd> and <kbd>Q</kbd>–<kbd>I</kbd> for the octave above,{' '}
+              <kbd>space</kbd> for sustain, <kbd>−</kbd>/<kbd>=</kbd> to shift octave.
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => {
+                  setShowKeyboardHints(false);
+                }}
+              >
+                Hide
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <AnimatePresence>
+        {session.phase === 'results' && session.outcome !== null && (
+          <div className="results-backdrop">
+            <ResultsCard
+              outcome={session.outcome}
+              bpm={instance.bpm}
+              onRetry={() => {
+                void session.retry();
+              }}
+              onExit={onExit}
+            />
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

@@ -1,0 +1,336 @@
+/**
+ * End-to-end drill loop, without React or hardware.
+ *
+ * This is the test that proves the vertical slice actually works: a virtual
+ * keyboard press travels through the input bus, gets rebased onto the attempt
+ * clock, drives the live scorer, is captured by the recorder, and comes back out
+ * as a Standard MIDI File — with the final grade agreeing with the live counters
+ * the whole way.
+ *
+ * Every layer below the UI is exercised here, which is what makes it possible to
+ * trust the drill on a Mac with no piano attached.
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest';
+import { buildTimeline, scaleExercise } from '../core/exercise/timeline';
+import { LiveScorer } from '../core/scoring/live';
+import { scoreAttempt } from '../core/scoring/scoring';
+import { awardXp, difficultyMultiplierForRung } from '../core/progression/xp';
+import { recordAttempt, emptyCell } from '../core/progression/mastery';
+import { InputBus } from '../midi/InputBus';
+import { VirtualKeyboard, KEY_LAYOUT } from '../midi/VirtualKeyboard';
+import { AttemptRecorder } from '../midi/recorder';
+import { closeDanglingNotes, writeSmf } from '../midi/smf';
+import { makeInstance, rungIndexFor } from '../data/drills';
+
+/** Stub event target so the virtual keyboard can be driven synthetically. */
+class StubTarget implements EventTarget {
+  private readonly handlers = new Map<string, Set<EventListener>>();
+
+  addEventListener(type: string, listener: EventListenerOrEventListenerObject | null): void {
+    if (typeof listener !== 'function') return;
+    const set = this.handlers.get(type) ?? new Set<EventListener>();
+    set.add(listener);
+    this.handlers.set(type, set);
+  }
+
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null): void {
+    if (typeof listener !== 'function') return;
+    this.handlers.get(type)?.delete(listener);
+  }
+
+  dispatchEvent(): boolean {
+    return true;
+  }
+
+  fire(type: string, event: unknown): void {
+    for (const handler of this.handlers.get(type) ?? []) handler(event as Event);
+  }
+}
+
+function keyEvent(code: string): KeyboardEvent {
+  return {
+    code,
+    repeat: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    target: null,
+    preventDefault: () => undefined,
+  } as unknown as KeyboardEvent;
+}
+
+/** Physical key code that sounds a given note at a base octave. */
+function codeForNote(note: number, baseNote: number): string {
+  const offset = note - baseNote;
+  const entry = Object.entries(KEY_LAYOUT).find(([, value]) => value === offset);
+  if (entry === undefined) throw new Error(`No key maps to note ${note}`);
+  return entry[0];
+}
+
+describe('full drill loop via the virtual keyboard', () => {
+  const instance = makeInstance({
+    tonic: 0,
+    hand: 'right',
+    bpm: 60,
+    subdivision: 'quarter',
+  });
+
+  const timeline = buildTimeline(
+    scaleExercise({
+      startNote: 60,
+      hand: 'right',
+      bpm: 60,
+      subdivision: 'quarter',
+      direction: 'upDown',
+      countOffBeats: 4,
+    })
+  );
+
+  let clock: number;
+  let bus: InputBus;
+  let keyboard: VirtualKeyboard;
+  let recorder: AttemptRecorder;
+  let scorer: LiveScorer;
+  let target: StubTarget;
+
+  beforeEach(() => {
+    clock = 0;
+    bus = new InputBus({ clock: () => clock });
+    keyboard = new VirtualKeyboard({ bus, baseNote: 60 });
+    recorder = new AttemptRecorder(bus);
+    scorer = new LiveScorer(timeline);
+    target = new StubTarget();
+    keyboard.attach(target);
+
+    bus.subscribe(({ event }) => {
+      scorer.handleEvent(event);
+    });
+  });
+
+  /** Plays the whole scale perfectly in time. */
+  function playPerfectly(): void {
+    for (const note of timeline.notes) {
+      clock = note.timeMs;
+      const code = codeForNote(note.note, keyboard.getBaseNote());
+      target.fire('keydown', keyEvent(code));
+      clock = note.timeMs + 200;
+      target.fire('keyup', keyEvent(code));
+    }
+  }
+
+  it('plays a full scale end to end and grades it S', () => {
+    recorder.start();
+    bus.startAttempt(0);
+
+    playPerfectly();
+
+    recorder.stop();
+    bus.endAttempt();
+
+    const result = scoreAttempt(timeline, recorder.captured());
+
+    expect(result.accuracy).toBe(100);
+    expect(result.counts.perfect).toBe(timeline.notes.length);
+    expect(result.counts.miss).toBe(0);
+    expect(result.ghostCount).toBe(0);
+    expect(result.grade).toBe('S');
+  });
+
+  it('keeps live counters in agreement with the final score', () => {
+    // Live feedback drives the juice; the card drives the record. They must
+    // never contradict each other.
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    scorer.finish();
+    recorder.stop();
+
+    const final = scoreAttempt(timeline, recorder.captured());
+
+    expect(scorer.getState().hitCount).toBe(timeline.notes.length);
+    expect(scorer.getState().missCount).toBe(0);
+    expect(scorer.getState().maxCombo).toBe(final.maxCombo);
+    expect(scorer.getState().ghostCount).toBe(final.ghostCount);
+  });
+
+  it('builds a combo across the whole run', () => {
+    bus.startAttempt(0);
+    playPerfectly();
+    expect(scorer.getState().maxCombo).toBe(timeline.notes.length);
+  });
+
+  it('captures every note plus its release in the archive', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    recorder.stop();
+
+    const captured = recorder.captured();
+    const ons = captured.filter((e) => e.kind === 'noteOn');
+    const offs = captured.filter((e) => e.kind === 'noteOff');
+
+    expect(ons).toHaveLength(timeline.notes.length);
+    expect(offs).toHaveLength(timeline.notes.length);
+  });
+
+  it('writes a well-formed MIDI file from the captured attempt', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    recorder.stop();
+
+    const bytes = writeSmf(closeDanglingNotes(recorder.captured(), timeline.totalMs), {
+      bpm: instance.bpm,
+      trackName: instance.label,
+    });
+
+    // Header magic and a track chunk whose declared length reaches EOF.
+    expect(String.fromCharCode(...bytes.slice(0, 4))).toBe('MThd');
+    expect(String.fromCharCode(...bytes.slice(14, 18))).toBe('MTrk');
+
+    const declared =
+      ((bytes[18] ?? 0) << 24) |
+      ((bytes[19] ?? 0) << 16) |
+      ((bytes[20] ?? 0) << 8) |
+      (bytes[21] ?? 0);
+    expect(bytes.length - 22).toBe(declared);
+  });
+
+  it('awards XP proportional to the performance', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    recorder.stop();
+
+    const result = scoreAttempt(timeline, recorder.captured());
+    const xp = awardXp({
+      composite: result.composite,
+      maxCombo: result.maxCombo,
+      streakDays: 0,
+      difficultyMultiplier: difficultyMultiplierForRung(
+        rungIndexFor(instance.subdivision, instance.bpm)
+      ),
+    });
+
+    expect(xp.total).toBeGreaterThan(0);
+  });
+
+  it('records the attempt into a mastery cell', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    recorder.stop();
+
+    const result = scoreAttempt(timeline, recorder.captured());
+    const cell = recordAttempt(
+      emptyCell(instance.cellId),
+      {
+        grade: result.grade,
+        bpm: instance.bpm,
+        composite: result.composite,
+        evenness: result.evenness.score,
+      },
+      '2026-01-15'
+    );
+
+    expect(cell.attempts).toBe(1);
+    expect(cell.tier).not.toBe('none');
+    expect(cell.lastPracticedDay).toBe('2026-01-15');
+  });
+
+  it('scores a sloppy pass lower without misreporting it as a failure', () => {
+    recorder.start();
+    bus.startAttempt(0);
+
+    // Every note 90 ms late: audible drag, but still a real attempt.
+    for (const note of timeline.notes) {
+      clock = note.timeMs + 90;
+      const code = codeForNote(note.note, keyboard.getBaseNote());
+      target.fire('keydown', keyEvent(code));
+      clock += 150;
+      target.fire('keyup', keyEvent(code));
+    }
+
+    recorder.stop();
+    const result = scoreAttempt(timeline, recorder.captured());
+
+    // Found every note, but the timing cost it.
+    expect(result.accuracy).toBe(100);
+    expect(result.counts.perfect).toBe(0);
+    expect(result.grade).not.toBe('S');
+  });
+
+  it('treats skipped notes as misses, not as a crash', () => {
+    recorder.start();
+    bus.startAttempt(0);
+
+    // Play only the first half of the scale, then stop.
+    for (const note of timeline.notes.slice(0, 4)) {
+      clock = note.timeMs;
+      const code = codeForNote(note.note, keyboard.getBaseNote());
+      target.fire('keydown', keyEvent(code));
+      clock = note.timeMs + 150;
+      target.fire('keyup', keyEvent(code));
+    }
+
+    recorder.stop();
+    const result = scoreAttempt(timeline, recorder.captured());
+
+    expect(result.counts.miss).toBe(timeline.notes.length - 4);
+    expect(result.accuracy).toBeLessThan(100);
+    expect(Number.isFinite(result.composite)).toBe(true);
+  });
+
+  it('penalises extra notes as ghosts without inflating the miss count', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+
+    // One stray note between the expected ones.
+    clock = timeline.firstNoteMs + 20;
+    target.fire('keydown', keyEvent('KeyS')); // C#4, not in C major
+    clock += 50;
+    target.fire('keyup', keyEvent('KeyS'));
+
+    recorder.stop();
+    const result = scoreAttempt(timeline, recorder.captured());
+
+    expect(result.ghostCount).toBe(1);
+    expect(result.counts.miss).toBe(0);
+    expect(result.accuracy).toBe(100);
+  });
+
+  it('ignores the sustain pedal for onset matching', () => {
+    // A held pedal blurs release, not attack.
+    recorder.start();
+    bus.startAttempt(0);
+
+    clock = 0;
+    target.fire('keydown', keyEvent('Space'));
+    playPerfectly();
+
+    recorder.stop();
+    const result = scoreAttempt(timeline, recorder.captured());
+
+    expect(result.grade).toBe('S');
+    expect(recorder.captured().some((e) => e.kind === 'sustain')).toBe(true);
+  });
+
+  it('rebases every captured event onto the attempt clock', () => {
+    // The attempt starts at an arbitrary wall-clock moment; scoring must see
+    // times measured from zero.
+    recorder.start();
+    clock = 123_456;
+    bus.startAttempt(123_456);
+
+    const first = timeline.notes[0];
+    if (first === undefined) throw new Error('timeline is empty');
+
+    clock = 123_456 + first.timeMs;
+    target.fire('keydown', keyEvent(codeForNote(first.note, 60)));
+    recorder.stop();
+
+    expect(recorder.captured()[0]?.time).toBe(first.timeMs);
+  });
+});

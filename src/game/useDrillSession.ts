@@ -1,0 +1,508 @@
+/**
+ * The drill loop: count-off, play, score, archive, award.
+ *
+ * This is where every layer meets. The sequencing matters, so it is spelled out:
+ *
+ *  1. `AudioEngine.start()` — must happen inside the click that started the
+ *     drill, because browsers only allow an AudioContext to resume from a user
+ *     gesture.
+ *  2. The metronome schedules the count-off on the *audio* clock and returns the
+ *     audio-context time of the first note.
+ *  3. That instant, converted to `performance.now()`, becomes time zero for the
+ *     input bus. The lane, the scorer and the recorder all measure from it, so
+ *     they cannot disagree about where beat one is.
+ *  4. Events flow bus -> LiveScorer (juice) and bus -> recorder (archive).
+ *  5. On completion, `scoreAttempt` grades the recorded event list. Live
+ *     feedback never decides the score.
+ *
+ * Timing state deliberately lives in refs, not React state. A sixteenth-note run
+ * at 120 bpm produces a note every 125 ms; re-rendering the whole screen on each
+ * one would drop frames, and the feel rule is that nothing blocks input.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildTimeline,
+  scaleExercise,
+  type NoteTimeline,
+} from '../core/exercise/timeline';
+import {
+  LiveScorer,
+  INITIAL_LIVE_STATE,
+  type LiveGhost,
+  type LiveHit,
+  type LiveState,
+} from '../core/scoring/live';
+import { coachingMessage, scoreAttempt, type DrillResult } from '../core/scoring/scoring';
+import type { MidiEvent } from '../core/scoring/events';
+import { awardXp, difficultyMultiplierForRung, levelForXp, type XpBreakdown } from '../core/progression/xp';
+import { recordAttempt, tierForAttempt, isTierUpgrade } from '../core/progression/mastery';
+import { emptyCell } from '../core/progression/mastery';
+import { isPersonalBest, withPracticeDay, withRecord } from '../core/profile/profile';
+import { comboIntensity } from '../audio/stems';
+import type { DrillInstance } from '../data/drills';
+import { rungIndexFor } from '../data/drills';
+import { getServices } from './services';
+import { computeAttemptAnchor, drillBeatCount } from './timing';
+import { flushProfileSave, todayKey, useProfileStore } from './profileStore';
+
+export type DrillPhase = 'idle' | 'countOff' | 'playing' | 'paused' | 'results';
+
+export interface DrillOutcome {
+  readonly result: DrillResult;
+  readonly xp: XpBreakdown;
+  readonly coaching: string;
+  readonly isPersonalBest: boolean;
+  /** Previous best composite, or `null` if this was the first attempt. */
+  readonly previousBest: number | null;
+  readonly tierUpgraded: boolean;
+  readonly leveledUp: boolean;
+  readonly newLevel: number;
+  readonly archivedFile: string | null;
+}
+
+export interface DrillSession {
+  readonly phase: DrillPhase;
+  readonly timeline: NoteTimeline;
+  readonly live: LiveState;
+  /** Count-off beat currently sounding, 1-based. 0 when not counting off. */
+  readonly countOffBeat: number;
+  /** Most recent resolved notes, for hit flashes. Bounded. */
+  readonly recentHits: readonly LiveHit[];
+  readonly recentGhosts: readonly LiveGhost[];
+  readonly outcome: DrillOutcome | null;
+  /** Notes currently held down, for the keyboard diagram. */
+  readonly heldNotes: readonly number[];
+
+  start: () => Promise<void>;
+  pause: () => void;
+  resume: () => void;
+  retry: () => Promise<void>;
+  abandon: () => void;
+  /** Attempt time in ms; read from a ref, for the animation loop. */
+  elapsedMs: () => number;
+}
+
+/** How many recent hits to keep for the flash overlay. */
+const RECENT_HIT_LIMIT = 12;
+
+export function useDrillSession(instance: DrillInstance): DrillSession {
+  const services = getServices();
+  const profile = useProfileStore((s) => s.profile);
+  const updateProfile = useProfileStore((s) => s.update);
+
+  const [phase, setPhase] = useState<DrillPhase>('idle');
+  const [live, setLive] = useState<LiveState>(INITIAL_LIVE_STATE);
+  const [countOffBeat, setCountOffBeat] = useState(0);
+  const [recentHits, setRecentHits] = useState<readonly LiveHit[]>([]);
+  const [recentGhosts, setRecentGhosts] = useState<readonly LiveGhost[]>([]);
+  const [outcome, setOutcome] = useState<DrillOutcome | null>(null);
+  const [heldNotes, setHeldNotes] = useState<readonly number[]>([]);
+
+  // Derived, not stored: the timeline is a pure function of the drill and the
+  // count-off preference, so deriving it avoids a state/effect round trip that
+  // would render the screen twice on entry.
+  const timeline = useMemo(
+    () => buildTimelineFor(instance, profile.settings.countOffBeats),
+    [instance, profile.settings.countOffBeats]
+  );
+
+  const scorerRef = useRef<LiveScorer | null>(null);
+  const startWallClockRef = useRef<number | null>(null);
+  const pausedAtRef = useRef<number | null>(null);
+  const phaseRef = useRef<DrillPhase>('idle');
+  const timelineRef = useRef<NoteTimeline>(timeline);
+  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Refs are synced in an effect, never during render: a discarded concurrent
+  // render must not publish state that was never committed.
+  useEffect(() => {
+    phaseRef.current = phase;
+    timelineRef.current = timeline;
+  }, [phase, timeline]);
+
+  /**
+   * Changes phase, updating the ref immediately.
+   *
+   * The input handler reads `phaseRef` to decide whether a note should be
+   * scored. Waiting for the effect to flush would leave a window in which the
+   * first note after the count-off is dropped, so the ref is set here — outside
+   * render, where mutating a ref is legitimate.
+   */
+  const changePhase = useCallback((next: DrillPhase): void => {
+    phaseRef.current = next;
+    setPhase(next);
+  }, []);
+
+  const elapsedMs = useCallback((): number => {
+    const start = startWallClockRef.current;
+    if (start === null) return 0;
+    if (pausedAtRef.current !== null) return pausedAtRef.current - start;
+    return performance.now() - start;
+  }, []);
+
+  /* ---------------------------------------------------------------------- */
+  /* Input handling                                                          */
+  /* ---------------------------------------------------------------------- */
+
+  useEffect(() => {
+    const { bus, sfx, music } = services;
+
+    const unsubscribe = bus.subscribe(({ event }) => {
+      setHeldNotes(bus.heldNotes());
+
+      const scorer = scorerRef.current;
+      if (scorer === null || phaseRef.current !== 'playing') return;
+
+      const update = scorer.handleEvent(event);
+      if (update.hits.length === 0 && update.ghosts.length === 0) return;
+
+      setLive(update.state);
+
+      // Audio response on the same tick as the input, per the feel rules.
+      for (const hit of update.hits) {
+        if (hit.timing === 'miss') sfx.miss();
+        else sfx.hit(hit.timing, update.state.combo);
+      }
+      if (update.ghosts.length > 0) sfx.miss();
+
+      music.setCombo(update.state.combo);
+      setComboIntensityVar(update.state.combo);
+
+      if (update.hits.length > 0) {
+        setRecentHits((prev) => [...prev, ...update.hits].slice(-RECENT_HIT_LIMIT));
+      }
+      if (update.ghosts.length > 0) {
+        setRecentGhosts((prev) => [...prev, ...update.ghosts].slice(-RECENT_HIT_LIMIT));
+      }
+    });
+
+    return unsubscribe;
+  }, [services]);
+
+  /* ---------------------------------------------------------------------- */
+  /* Expiry ticking                                                          */
+  /* ---------------------------------------------------------------------- */
+
+  useEffect(() => {
+    if (phase !== 'playing') return;
+
+    // Notes must turn red the moment they become unplayable, even if the player
+    // has stopped playing entirely. Driven by rAF so it costs nothing when the
+    // tab is hidden.
+    let frame = 0;
+
+    const tick = (): void => {
+      const scorer = scorerRef.current;
+      if (scorer !== null) {
+        const update = scorer.tick(elapsedMs());
+        if (update.hits.length > 0) {
+          setLive(update.state);
+          setRecentHits((prev) => [...prev, ...update.hits].slice(-RECENT_HIT_LIMIT));
+          services.sfx.miss();
+          services.music.setCombo(update.state.combo);
+          setComboIntensityVar(update.state.combo);
+        }
+      }
+      frame = requestAnimationFrame(tick);
+    };
+
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [phase, elapsedMs, services]);
+
+  /* ---------------------------------------------------------------------- */
+  /* Completion                                                              */
+  /* ---------------------------------------------------------------------- */
+
+  const finish = useCallback(async () => {
+    const { bus, recorder, music, sfx, metronome } = services;
+    const line = timelineRef.current;
+
+    scorerRef.current?.finish();
+    recorder.stop();
+    bus.endAttempt();
+    music.stop();
+    metronome.stop();
+    setComboIntensityVar(0);
+
+    const events: readonly MidiEvent[] = recorder.captured();
+
+    // The final grade always comes from the full event list, never from the
+    // live counters, so the card and the archive can never disagree.
+    const result = scoreAttempt(line, events, {
+      inputLatencyOffsetMs: profile.settings.inputLatencyOffsetMs,
+    });
+
+    const day = todayKey();
+    const rung = rungIndexFor(instance.subdivision, instance.bpm);
+
+    const xp = awardXp({
+      composite: result.composite,
+      maxCombo: result.maxCombo,
+      streakDays: profile.streak.current,
+      difficultyMultiplier: difficultyMultiplierForRung(rung),
+    });
+
+    const previous = profile.records[instance.cellId] ?? null;
+    const personalBest = isPersonalBest(profile, instance.cellId, result.composite);
+
+    const existingCell = profile.cells[instance.cellId] ?? emptyCell(instance.cellId);
+    const attemptSummary = {
+      grade: result.grade,
+      bpm: instance.bpm,
+      composite: result.composite,
+      evenness: result.evenness.score,
+    };
+    const updatedCell = recordAttempt(existingCell, attemptSummary, day);
+    const tierUpgraded = isTierUpgrade(existingCell.tier, tierForAttempt(attemptSummary));
+
+    const previousLevel = levelForXp(profile.totalXp);
+    const newLevel = levelForXp(profile.totalXp + xp.total);
+
+    updateProfile((current) => {
+      let next = {
+        ...current,
+        totalXp: current.totalXp + xp.total,
+        totalAttempts: current.totalAttempts + 1,
+        cells: { ...current.cells, [instance.cellId]: updatedCell },
+      };
+      next = withPracticeDay(next, day);
+      next = withRecord(next, {
+        cellId: instance.cellId,
+        bpm: instance.bpm,
+        composite: result.composite,
+        grade: result.grade,
+        evenness: result.evenness.score,
+        accuracy: result.accuracy,
+        maxCombo: result.maxCombo,
+        achievedAt: new Date().toISOString(),
+      });
+      return next;
+    });
+
+    // XP just earned must not sit in a debounce timer.
+    await flushProfileSave();
+
+    const archived = await recorder.save(
+      {
+        drillId: instance.drillId,
+        bpm: instance.bpm,
+        composite: result.composite,
+        grade: result.grade,
+        label: instance.label,
+      },
+      line.totalMs
+    );
+
+    if (personalBest && previous !== null) sfx.personalBest();
+    else if (newLevel > previousLevel) sfx.levelUp();
+
+    setOutcome({
+      result,
+      xp,
+      coaching: coachingMessage(result, instance.bpm),
+      isPersonalBest: personalBest,
+      previousBest: previous?.composite ?? null,
+      tierUpgraded,
+      leveledUp: newLevel > previousLevel,
+      newLevel,
+      archivedFile: archived?.file ?? null,
+    });
+    changePhase('results');
+  }, [services, profile, instance, updateProfile, changePhase]);
+
+  /* ---------------------------------------------------------------------- */
+  /* Transport                                                               */
+  /* ---------------------------------------------------------------------- */
+
+  const start = useCallback(async () => {
+    const { audio, metronome, music, sfx, bus, recorder } = services;
+    const line = timelineRef.current;
+
+    // Must be awaited inside the user gesture that triggered the start.
+    await audio.start();
+    audio.setBpm(instance.bpm);
+    audio.setMasterVolume(profile.settings.masterVolume);
+
+    metronome.setEnabled(profile.settings.metronomeEnabled);
+    sfx.setEnabled(profile.settings.sfxEnabled);
+    music.setEnabled(profile.settings.adaptiveMusicEnabled);
+
+    scorerRef.current = new LiveScorer(line, {
+      inputLatencyOffsetMs: profile.settings.inputLatencyOffsetMs,
+    });
+
+    setLive(INITIAL_LIVE_STATE);
+    setRecentHits([]);
+    setRecentGhosts([]);
+    setOutcome(null);
+    setCountOffBeat(0);
+    setComboIntensityVar(0);
+
+    recorder.start();
+    changePhase('countOff');
+
+    const countOff = metronome.scheduleCountOff({
+      beats: line.spec.countOffBeats,
+      bpm: instance.bpm,
+      onBeat: (beat) => {
+        setCountOffBeat(beat);
+      },
+    });
+
+    // Convert the audio-context instant of beat one into the performance.now()
+    // timeline the input bus uses. Both clocks advance in real time, so the
+    // difference between "now" on each is a stable offset.
+    const anchor = computeAttemptAnchor({
+      firstNoteAudioTime: countOff.firstNoteTime,
+      audioNow: audio.now(),
+      performanceNow: performance.now(),
+      firstNoteOffsetMs: line.firstNoteMs,
+    });
+    const leadMs = anchor.leadMs;
+
+    startWallClockRef.current = anchor.attemptStartMs;
+    pausedAtRef.current = null;
+
+    // Time zero is the start of the count-off, which is what the timeline's
+    // own offsets are measured from.
+    bus.startAttempt(anchor.attemptStartMs);
+
+    // Click through the drill itself, not just the count-off.
+    metronome.scheduleBeats(
+      countOff.firstNoteTime,
+      instance.bpm,
+      drillBeatCount(line.totalMs, line.firstNoteMs, line.msPerBeat)
+    );
+
+    if (profile.settings.adaptiveMusicEnabled) {
+      music.init(instance.tonic);
+      audio.startTransport(countOff.firstNoteTime);
+      music.start(0);
+    }
+
+    window.setTimeout(() => {
+      changePhase('playing');
+      setCountOffBeat(0);
+    }, Math.max(0, leadMs));
+
+    // Schedule completion with a tail so the final note's window can close.
+    const totalMs = leadMs + (line.totalMs - line.firstNoteMs) + 600;
+    finishTimerRef.current = setTimeout(() => {
+      void finish();
+    }, Math.max(0, totalMs));
+  }, [services, instance, profile.settings, finish, changePhase]);
+
+  const abandon = useCallback(() => {
+    const { bus, recorder, music, metronome, audio } = services;
+
+    if (finishTimerRef.current !== null) {
+      clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+
+    recorder.stop();
+    bus.endAttempt();
+    music.stop();
+    metronome.stop();
+    audio.stopTransport();
+    setComboIntensityVar(0);
+
+    scorerRef.current = null;
+    startWallClockRef.current = null;
+    pausedAtRef.current = null;
+
+    changePhase('idle');
+    setLive(INITIAL_LIVE_STATE);
+    setRecentHits([]);
+    setRecentGhosts([]);
+    setCountOffBeat(0);
+  }, [services, changePhase]);
+
+  /**
+   * Pauses the attempt.
+   *
+   * Scoring cannot meaningfully resume mid-phrase — the timeline is absolute, so
+   * a pause would leave every remaining note late. Pausing therefore stops the
+   * clock and offers a retry rather than pretending a resume is possible.
+   */
+  const pause = useCallback(() => {
+    if (phaseRef.current !== 'playing') return;
+
+    pausedAtRef.current = performance.now();
+    if (finishTimerRef.current !== null) {
+      clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+
+    services.music.stop();
+    services.metronome.stop();
+    services.audio.pauseTransport();
+    changePhase('paused');
+  }, [services, changePhase]);
+
+  const resume = useCallback(() => {
+    // Deliberately restarts: see the note on `pause`.
+    if (phaseRef.current !== 'paused') return;
+    abandon();
+  }, [abandon]);
+
+  const retry = useCallback(async () => {
+    abandon();
+    await start();
+  }, [abandon, start]);
+
+  // Tear down cleanly if the screen unmounts mid-attempt.
+  useEffect(() => {
+    return () => {
+      if (finishTimerRef.current !== null) clearTimeout(finishTimerRef.current);
+      setComboIntensityVar(0);
+    };
+  }, []);
+
+  return {
+    phase,
+    timeline,
+    live,
+    countOffBeat,
+    recentHits,
+    recentGhosts,
+    outcome,
+    heldNotes,
+    start,
+    pause,
+    resume,
+    retry,
+    abandon,
+    elapsedMs,
+  };
+}
+
+function buildTimelineFor(instance: DrillInstance, countOffBeats: number): NoteTimeline {
+  return buildTimeline(
+    scaleExercise({
+      // Place the scale in a comfortable register around middle C.
+      startNote: 60 + instance.tonic,
+      hand: instance.hand,
+      bpm: instance.bpm,
+      subdivision: instance.subdivision,
+      octaves: instance.octaves,
+      direction: 'upDown',
+      countOffBeats,
+    })
+  );
+}
+
+/**
+ * Pushes combo intensity into CSS.
+ *
+ * Written straight to the custom property rather than through React state: it
+ * changes on every hit, and re-rendering the tree to move a glow would cost
+ * frames the drill cannot spare.
+ */
+function setComboIntensityVar(combo: number): void {
+  document.documentElement.style.setProperty('--combo-intensity', comboIntensity(combo).toFixed(3));
+}

@@ -61,6 +61,32 @@ Dependencies point downward only. `core/` sits at the bottom and knows nothing a
 layers above it. This is what lets the UI be restyled or replaced without touching the
 teaching logic.
 
+## Runtime seams worth knowing
+
+**One input bus.** `midi/InputBus` is the single funnel for notes. `MidiEngine` (real
+piano) and `VirtualKeyboard` (computer keys + clickable diagram) both publish to it, and
+nothing downstream can tell them apart. The bus also owns the attempt clock: sources hand
+it a `performance.now()` timestamp and it rebases to milliseconds-from-attempt-start, so
+`core/` only ever sees plain numbers from zero.
+
+**Two scorers, one truth.** `core/scoring/live` grades incrementally for juice; the
+final grade always comes from `scoreAttempt` over the recorded event list. Live counters
+must never decide a score. `live.test.ts` asserts the two agree.
+
+**Tone is lazy.** Tone creates its global AudioContext on first use, so every transport
+and draw call is guarded on `AudioEngine.isStarted()`. Touching them before `start()`
+instantiates a context outside a user gesture, and throws outright where Web Audio is
+absent. `AudioEngine.start()` must be awaited inside the click that begins a drill.
+
+**Timing anchor.** The metronome schedules the count-off on the audio clock and returns
+the audio-context time of beat one. That instant, converted to the `performance.now()`
+timeline, is time zero for the lane, the scorer and the recorder alike.
+
+**Refs are synced in effects, never during render.** React 19 can discard a render;
+mutating a ref there publishes state that was never committed. `useDrillSession` sets
+`phaseRef` directly at phase transitions (outside render, which is legitimate) so the
+input handler never drops the first note after the count-off.
+
 ## Core build order
 
 `theory` → `fingering` → `exercise` → `scoring` → `progression`. Each depends on the
@@ -90,7 +116,21 @@ Prefer "back up to 80 bpm and nail the crossing". Failure states coach; they nev
 
 ## Testing
 
-Vitest over `src/core/**`. Every theory and scoring function is covered, including
-adversarial cases: extra notes, wrong octave, rolled chords, held sustain, empty input.
+Vitest. Every theory and scoring function is covered, including adversarial cases: extra
+notes, wrong octave, rolled chords, held sustain, empty input.
+
+The suite runs in `node` by default because the pure core is the bulk of it. UI files opt
+into jsdom per-file with a `@vitest-environment jsdom` docblock, so component tests do not
+slow the core down.
+
+Two tests are worth protecting specifically:
+
+- `src/game/drillLoop.test.ts` drives a whole attempt through the real bus, virtual
+  keyboard, live scorer, recorder and SMF writer, with no React and no hardware. It is the
+  proof that the vertical slice works on a Mac with no piano attached.
+- `src/ui/App.test.tsx` mounts the real screen tree with no Web Audio and no Web MIDI. It
+  catches broken imports, hook-order violations and crash-on-teardown bugs that
+  `typecheck` cannot see.
+
 `npm run lint`, `npm run typecheck`, and `npm test` must all be clean before a phase is
 considered done.

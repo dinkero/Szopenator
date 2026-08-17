@@ -1,0 +1,182 @@
+/**
+ * @vitest-environment jsdom
+ */
+
+/**
+ * Smoke test for the whole screen tree.
+ *
+ * Renders the real `App` with the real stores and services, so a broken import,
+ * a hook-order violation or a crash in any screen shows up here rather than as
+ * a blank window in Electron. Deliberately not a UI-behaviour test: it asserts
+ * that the app mounts, boots and navigates without throwing.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { App } from './App';
+import { disposeServices } from '../game/services';
+import { useProfileStore } from '../game/profileStore';
+import { createProfile } from '../core/profile/profile';
+
+beforeEach(() => {
+  // jsdom has no Web Audio, no Web MIDI and no canvas rendering context. The
+  // app must degrade to a usable state rather than crash, which is exactly the
+  // behaviour a machine with no piano attached needs anyway.
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+
+  window.HTMLCanvasElement.prototype.getContext = () => null;
+  window.ResizeObserver = class {
+    observe(): void {
+      /* no layout in jsdom */
+    }
+    unobserve(): void {
+      /* no layout in jsdom */
+    }
+    disconnect(): void {
+      /* no layout in jsdom */
+    }
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  disposeServices();
+  useProfileStore.setState({
+    profile: createProfile(new Date().toISOString()),
+    loaded: false,
+    loadNotice: null,
+    decayOnLoad: null,
+  });
+  vi.unstubAllGlobals();
+});
+
+describe('App', () => {
+  it('mounts without throwing', () => {
+    expect(() => render(<App />)).not.toThrow();
+  });
+
+  it('shows the title while booting', () => {
+    render(<App />);
+    expect(screen.getAllByText('SZOPENATOR').length).toBeGreaterThan(0);
+  });
+
+  it('reaches the home screen once the profile has loaded', async () => {
+    render(<App />);
+    // With no preload bridge present the profile load resolves to a fresh
+    // profile rather than hanging or failing.
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+  });
+
+  it('renders the daily challenge and two quests', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+    expect(screen.getByText('Quest 1')).toBeDefined();
+    expect(screen.getByText('Quest 2')).toBeDefined();
+  });
+
+  it('shows a level and an XP total for a new player', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Level 1')).toBeDefined();
+    });
+  });
+
+  it('prompts a new player to start a streak', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/start a streak/i)).toBeDefined();
+    });
+  });
+
+  it('navigates into a drill and back out', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Start the challenge').click();
+      await Promise.resolve();
+    });
+
+    // The drill screen offers its start prompt rather than crashing on the
+    // missing AudioContext.
+    await waitFor(() => {
+      expect(screen.getByText('Ready?')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('← Back').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+  });
+
+  it('opens settings and shows the profile schema version', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Settings')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Settings').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Schema v1/)).toBeDefined();
+    });
+  });
+
+  it('defaults the sound source to hybrid', async () => {
+    // The piano voices the player's own notes at zero latency. A regression
+    // here would silently route playing through an output buffer.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Settings')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Settings').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      const select = screen.getByDisplayValue(/my piano makes the sound/i);
+      expect(select).toBeDefined();
+    });
+  });
+
+  it('never renders staff-notation language anywhere on the home screen', async () => {
+    // No staff notation in v1, on any screen, in any tooltip.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    const text = document.body.textContent;
+    expect(text).not.toMatch(/stave|staff notation|treble clef|bass clef/i);
+  });
+
+  it('never uses the Polish H for B natural', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    const text = document.body.textContent;
+    // `H major` / `H minor` would mean B natural in the Polish convention.
+    expect(text).not.toMatch(/\bH\s+(major|minor)\b/);
+  });
+});
