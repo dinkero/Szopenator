@@ -38,7 +38,12 @@ import type { MidiEvent } from '../core/scoring/events';
 import { awardXp, difficultyMultiplierForRung, levelForXp, type XpBreakdown } from '../core/progression/xp';
 import { recordAttempt, tierForAttempt, isTierUpgrade } from '../core/progression/mastery';
 import { emptyCell } from '../core/progression/mastery';
-import { isPersonalBest, withPracticeDay, withRecord } from '../core/profile/profile';
+import {
+  isPersonalBest,
+  withAttemptLogEntry,
+  withPracticeDay,
+  withRecord,
+} from '../core/profile/profile';
 import { comboIntensity } from '../audio/stems';
 import type { DrillInstance } from '../data/drills';
 import { rungIndexFor } from '../data/drills';
@@ -262,6 +267,12 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
     const previousLevel = levelForXp(profile.totalXp);
     const newLevel = levelForXp(profile.totalXp + xp.total);
 
+    // Timestamped once, so the log entry, the personal best and the archive all
+    // agree on when this attempt happened. The stats screen pairs attempts with
+    // their `.mid` files by timestamp, so a second `new Date()` here would put
+    // the two milliseconds apart for no reason.
+    const finishedAt = new Date().toISOString();
+
     // Archived *before* the profile is updated, so a new personal best can
     // record which file it came from. The archive index only carries `drillId`
     // — `scaleRunner`, not the key or the hand — so without the filename on the
@@ -295,8 +306,22 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
         evenness: result.evenness.score,
         accuracy: result.accuracy,
         maxCombo: result.maxCombo,
-        achievedAt: new Date().toISOString(),
+        achievedAt: finishedAt,
         archivedFile: archived?.file ?? null,
+      });
+      // Every attempt is logged, not just personal bests: the stats charts are
+      // about the shape of practice over time, which a best-only record cannot
+      // show. The log is capped in `withAttemptLogEntry`.
+      next = withAttemptLogEntry(next, {
+        at: finishedAt,
+        day,
+        cellId: instance.cellId,
+        bpm: instance.bpm,
+        composite: result.composite,
+        grade: result.grade,
+        evenness: result.evenness.score,
+        accuracy: result.accuracy,
+        xp: xp.total,
       });
       return next;
     });

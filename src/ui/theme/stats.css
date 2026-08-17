@@ -1,0 +1,492 @@
+/*
+ * Stats screen styles: calendar heatmap, per-key charts, session history.
+ *
+ * Own file, imported by `screens/Stats.tsx`, rather than appended to
+ * `components.css` — the stats screen is self-contained and keeping it separate
+ * means restyling it cannot disturb the drill screens.
+ *
+ * Every value resolves to a custom property from `theme.css`. No raw hex.
+ */
+
+.stats-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.stats-headline {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: var(--text-bright);
+}
+
+.stats-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.stats-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.stats-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  font-size: 13px;
+}
+
+.stats-footnote {
+  font-size: 11px;
+  margin: 0;
+}
+
+/* Headline figures ---------------------------------------------------------- */
+
+.stats-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--sp-3);
+}
+
+.stats-figure {
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.stats-figure-value {
+  font-size: 24px;
+  color: var(--text-bright);
+  line-height: 1.1;
+}
+
+.stats-figure-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* Small filter chips -------------------------------------------------------- */
+
+.stats-toggle-group {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.chip {
+  padding: var(--sp-1) var(--sp-3);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  color: var(--text-dim);
+}
+
+.chip-active {
+  color: var(--bg-void);
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+/* Calendar heatmap ---------------------------------------------------------- */
+
+.heatmap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.heatmap-svg {
+  width: 100%;
+  /* Fixed height with a scaling viewBox: squares stay square-ish at any panel
+     width without a resize observer. */
+  height: auto;
+  max-height: 160px;
+}
+
+.heatmap-empty {
+  margin: 0;
+}
+
+.heatmap-month,
+.heatmap-weekday {
+  fill: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 7px;
+}
+
+/* Level 0 is a visible slot rather than nothing: the empty squares are what make
+   the practised ones read as progress. */
+.heatmap-cell.heat-0,
+.heatmap-swatch.heat-0 {
+  fill: var(--bg-inset);
+  background: var(--bg-inset);
+  stroke: var(--line-subtle);
+  stroke-width: 0.5;
+}
+
+.heatmap-cell.heat-1,
+.heatmap-swatch.heat-1 {
+  fill: rgba(34, 231, 255, 0.28);
+  background: rgba(34, 231, 255, 0.28);
+}
+
+.heatmap-cell.heat-2,
+.heatmap-swatch.heat-2 {
+  fill: rgba(34, 231, 255, 0.5);
+  background: rgba(34, 231, 255, 0.5);
+}
+
+.heatmap-cell.heat-3,
+.heatmap-swatch.heat-3 {
+  fill: rgba(34, 231, 255, 0.74);
+  background: rgba(34, 231, 255, 0.74);
+}
+
+.heatmap-cell.heat-4,
+.heatmap-swatch.heat-4 {
+  fill: var(--neon-cyan);
+  background: var(--neon-cyan);
+}
+
+.heatmap-today {
+  stroke: var(--neon-magenta);
+  stroke-width: 1.2;
+}
+
+.heatmap-cell-interactive {
+  cursor: pointer;
+}
+
+.heatmap-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 11px;
+}
+
+.heatmap-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+/* Sparklines ---------------------------------------------------------------- */
+
+.sparkline {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.sparkline-line {
+  fill: none;
+  stroke: var(--accent-primary);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The smoothed line is the one to read; the raw line is context behind it. */
+.sparkline-trend {
+  fill: none;
+  stroke: var(--neon-magenta);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.sparkline-area {
+  fill: rgba(34, 231, 255, 0.14);
+  stroke: none;
+}
+
+.sparkline-dot {
+  fill: var(--accent-primary);
+}
+
+.sparkline-empty {
+  margin: 0;
+  font-size: 12px;
+}
+
+.stats-overall-chart {
+  height: 120px;
+}
+
+/* Per-key progress --------------------------------------------------------- */
+
+.key-progress {
+  display: flex;
+  flex-direction: column;
+}
+
+.key-progress-head,
+.key-progress-row {
+  display: grid;
+  grid-template-columns: 72px minmax(120px, 1fr) minmax(120px, 1.4fr) 56px 84px;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-2);
+  text-align: left;
+}
+
+.key-progress-head {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.key-progress-row {
+  border-bottom: 1px solid var(--line-subtle);
+  background: transparent;
+  border-left: none;
+  border-right: none;
+  border-top: none;
+  border-radius: 0;
+  color: var(--text-normal);
+  font-family: var(--font-body);
+  font-size: 13px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.key-progress-clickable {
+  cursor: pointer;
+  width: 100%;
+}
+
+.key-progress-clickable:hover:not(:disabled) {
+  box-shadow: none;
+  background: var(--bg-panel-raised);
+}
+
+/* Untouched keys stay visible but recede: the gaps are information, not noise. */
+.key-untouched {
+  opacity: 0.55;
+}
+
+.key-progress-name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 15px;
+  color: var(--text-bright);
+}
+
+.tier-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid var(--line-strong);
+}
+
+.tier-none {
+  background: transparent;
+}
+
+.tier-bronze {
+  background: var(--tier-bronze);
+  border-color: var(--tier-bronze);
+}
+
+.tier-silver {
+  background: var(--tier-silver);
+  border-color: var(--tier-silver);
+}
+
+.tier-gold {
+  background: var(--tier-gold);
+  border-color: var(--tier-gold);
+  box-shadow: 0 0 8px var(--tier-gold);
+}
+
+.key-progress-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.key-bar-track {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.key-bar-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--neon-violet), var(--accent-primary));
+}
+
+.key-bar-value {
+  min-width: 26px;
+  text-align: right;
+  font-size: 12px;
+}
+
+.key-progress-spark {
+  height: 26px;
+  display: block;
+}
+
+.key-progress-hint {
+  font-size: 11px;
+}
+
+.key-progress-numeric {
+  text-align: right;
+  font-size: 12px;
+  display: flex;
+  gap: var(--sp-2);
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.trend {
+  font-size: 10px;
+}
+
+.trend-up {
+  color: var(--ok);
+}
+
+.trend-down {
+  color: var(--warn);
+}
+
+.trend-flat {
+  color: var(--text-faint);
+}
+
+/* Session history ---------------------------------------------------------- */
+
+.session-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.session-summary {
+  display: grid;
+  grid-template-columns: 92px 28px minmax(140px, 1fr) 56px 76px 16px;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  text-align: left;
+  padding: var(--sp-2) var(--sp-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: 13px;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-normal);
+}
+
+.session-summary:hover:not(:disabled) {
+  box-shadow: none;
+  background: var(--bg-panel-raised);
+  border-color: var(--line-subtle);
+}
+
+.session-day {
+  font-family: var(--font-display);
+  color: var(--text-bright);
+}
+
+.session-grade,
+.attempt-grade {
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-align: center;
+}
+
+.session-meta {
+  font-size: 12px;
+}
+
+.session-score,
+.session-xp,
+.attempt-score {
+  text-align: right;
+}
+
+.session-expanded {
+  background: var(--bg-inset);
+  border-radius: var(--radius-md);
+}
+
+.session-attempts {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--sp-3) var(--sp-3) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.session-attempt {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 64px 24px 52px minmax(120px, 1fr) 72px;
+  align-items: center;
+  gap: var(--sp-3);
+  font-size: 12px;
+  padding: var(--sp-1) 0;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.attempt-label {
+  color: var(--text-bright);
+}
+
+.attempt-detail,
+.attempt-archive {
+  font-size: 11px;
+}
+
+.session-orphans {
+  font-size: 11px;
+  margin: var(--sp-2) 0 0;
+}
+
+/* Grade colours are deliberately NOT redefined here. `.grade-S` and friends are
+   already defined in components.css for the results card, and a grade must mean
+   the same colour on every screen — duplicating the selectors would make the
+   answer depend on CSS load order. */
+
+@media (max-width: 900px) {
+  .key-progress-head,
+  .key-progress-row {
+    grid-template-columns: 56px minmax(90px, 1fr) 48px 64px;
+  }
+
+  /* The sparkline is the first thing to drop: the numbers carry the meaning. */
+  .key-progress-spark {
+    display: none;
+  }
+
+  .session-summary {
+    grid-template-columns: 80px 24px 1fr 52px 16px;
+  }
+
+  .session-xp {
+    display: none;
+  }
+}

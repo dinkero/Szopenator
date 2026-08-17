@@ -134,8 +134,9 @@ describe('App', () => {
       await Promise.resolve();
     });
 
-    // Asserted against the constant rather than a literal, so a future schema
-    // bump does not fail a test that is really about the screen rendering.
+    // Asserted against the constant rather than a literal: the point is that
+    // the screen reports the version it is actually running, not that the
+    // version is any particular number.
     await waitFor(() => {
       expect(screen.getByText(new RegExp(`Schema v${CURRENT_SCHEMA_VERSION}`))).toBeDefined();
     });

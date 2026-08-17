@@ -27,6 +27,7 @@ export interface HomeProps {
   readonly onOpenSettings: () => void;
   readonly onOpenSkillTree: () => void;
   readonly onOpenMasteryGrid: () => void;
+  readonly onOpenStats: () => void;
 }
 
 export function Home({
@@ -34,6 +35,7 @@ export function Home({
   onOpenSettings,
   onOpenSkillTree,
   onOpenMasteryGrid,
+  onOpenStats,
 }: HomeProps): React.JSX.Element {
   const profile = useProfileStore((s) => s.profile);
   const decayOnLoad = useProfileStore((s) => s.decayOnLoad);
@@ -69,6 +71,9 @@ export function Home({
             </button>
             <button type="button" onClick={onOpenMasteryGrid}>
               Mastery
+            </button>
+            <button type="button" onClick={onOpenStats}>
+              Stats
             </button>
           </div>
           <button type="button" onClick={onOpenSettings}>

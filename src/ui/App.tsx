@@ -16,12 +16,14 @@ import { ScaleRunner } from './screens/ScaleRunner';
 import { Settings } from './screens/Settings';
 import { SkillTreeScreen } from './screens/SkillTree';
 import { MasteryGridScreen } from './screens/MasteryGrid';
+import { Stats } from './screens/Stats';
 
 type Screen =
   | { readonly name: 'home' }
   | { readonly name: 'settings' }
   | { readonly name: 'skillTree' }
   | { readonly name: 'mastery' }
+  | { readonly name: 'stats' }
   | { readonly name: 'drill'; readonly instance: DrillInstance; readonly isDaily: boolean };
 
 export function App(): React.JSX.Element {
@@ -77,6 +79,9 @@ export function App(): React.JSX.Element {
                   }}
                   onOpenMasteryGrid={() => {
                     setScreen({ name: 'mastery' });
+                  }}
+                  onOpenStats={() => {
+                    setScreen({ name: 'stats' });
                   }}
                 />
               </motion.div>
@@ -138,6 +143,23 @@ export function App(): React.JSX.Element {
                   }}
                   onStartDrill={(instance) => {
                     setScreen({ name: 'drill', instance, isDaily: false });
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {screen.name === 'stats' && (
+              <motion.div
+                key="stats"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="screen-wrapper"
+              >
+                <Stats
+                  onBack={() => {
+                    setScreen({ name: 'home' });
                   }}
                 />
               </motion.div>
