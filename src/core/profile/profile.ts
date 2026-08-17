@@ -25,7 +25,7 @@ import type { StreakState } from '../progression/streak';
 import { INITIAL_STREAK } from '../progression/streak';
 
 /** Bump this whenever the persisted shape changes, and add a migration. */
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export interface DrillRecord {
   /** Mastery cell id this best belongs to, e.g. `scaleRunner:0:right`. */
@@ -37,6 +37,21 @@ export interface DrillRecord {
   readonly accuracy: number;
   readonly maxCombo: number;
   readonly achievedAt: string;
+  /**
+   * Filename of this attempt in the MIDI archive, for ghost replay.
+   *
+   * This exists because the archive index cannot identify *which* file a
+   * personal best came from. Its entries carry only `drillId` — `scaleRunner`,
+   * not `scaleRunner:0:right` — so key and hand are absent, and two attempts in
+   * different keys at the same tempo are indistinguishable in it. Matching on
+   * `composite` and `savedAt` would be a guess dressed up as a lookup, and a
+   * ghost of the wrong key is worse than no ghost at all.
+   *
+   * `null` for a record written before this field existed, or when archiving
+   * failed (no preload bridge, or a disk error). The UI must treat `null` as
+   * "no ghost available", never as an error.
+   */
+  readonly archivedFile: string | null;
 }
 
 export interface ProfileSettings {
@@ -123,6 +138,34 @@ export const MIGRATIONS: Readonly<Record<number, Migration>> = {
     // Anything missing is filled by `coerceProfile` immediately afterwards, so
     // a migration only has to handle genuine reshaping.
   }),
+
+  /**
+   * 1 → 2: personal bests gained `archivedFile`, so ghost replay can find the
+   * `.mid` a record came from.
+   *
+   * Existing records get `null` rather than a guessed filename. A v1 profile
+   * genuinely does not know which archived file its best was, and inventing a
+   * plausible one would replay the wrong performance. Those records simply have
+   * no ghost until the player beats them, which is honest and self-healing.
+   *
+   * Everything else — streak, XP, cells, practice days, settings — is carried
+   * through untouched.
+   */
+  1: (profile) => {
+    const records = profile.records;
+    const migrated: Record<string, unknown> = {};
+
+    if (typeof records === 'object' && records !== null && !Array.isArray(records)) {
+      for (const [id, value] of Object.entries(records as Record<string, unknown>)) {
+        migrated[id] =
+          typeof value === 'object' && value !== null && !Array.isArray(value)
+            ? { ...(value as Record<string, unknown>), archivedFile: null }
+            : value;
+      }
+    }
+
+    return { ...profile, schemaVersion: 2, records: migrated };
+  },
 };
 
 export interface MigrationResult {
@@ -248,6 +291,7 @@ const VALID_GRADES = new Set(['S', 'A', 'B', 'C', 'D']);
 function coerceRecord(cellId: string, value: unknown): DrillRecord {
   const raw = asRecord(value);
   const grade = raw.grade;
+  const archivedFile = raw.archivedFile;
 
   return {
     cellId,
@@ -258,7 +302,28 @@ function coerceRecord(cellId: string, value: unknown): DrillRecord {
     accuracy: clamp(asNumber(raw.accuracy, 0), 0, 100),
     maxCombo: Math.max(0, Math.floor(asNumber(raw.maxCombo, 0))),
     achievedAt: asString(raw.achievedAt, ''),
+    // A filename is only usable if it is a plain name. Anything containing a
+    // path separator is rejected here as well as in the main process, so a
+    // hand-edited profile cannot aim the archive reader outside its directory.
+    archivedFile: isSafeArchiveName(archivedFile) ? archivedFile : null,
   };
+}
+
+/**
+ * True for a bare archive filename with no path in it.
+ *
+ * The main process guards `readRecording` too; this is the second of the two
+ * checks, because the profile is a file the player can edit by hand and the
+ * renderer should not be sending it obviously bad values in the first place.
+ */
+function isSafeArchiveName(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    !value.includes('/') &&
+    !value.includes('\\') &&
+    !value.includes('..')
+  );
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -346,13 +411,30 @@ export function isPersonalBest(profile: Profile, cellId: string, composite: numb
   return existing === undefined || composite > existing.composite;
 }
 
-/** Records a personal best, leaving the profile untouched if it is not one. */
+/**
+ * Records a personal best, leaving the profile untouched if it is not one.
+ *
+ * The new record's `archivedFile` replaces the old one outright, including when
+ * it is `null`. Carrying the previous best's filename forward would leave the
+ * profile claiming that a ghost belongs to a performance it does not, and
+ * replaying the wrong attempt is worse than replaying none.
+ */
 export function withRecord(profile: Profile, record: DrillRecord): Profile {
   if (!isPersonalBest(profile, record.cellId, record.composite)) return profile;
   return {
     ...profile,
     records: { ...profile.records, [record.cellId]: record },
   };
+}
+
+/**
+ * The archived filename of a cell's personal best, or `null` when there is none.
+ *
+ * `null` covers three honest cases the UI must treat identically: no attempt yet,
+ * a record from before this field existed, and an attempt whose archiving failed.
+ */
+export function personalBestArchiveFile(profile: Profile, cellId: string): string | null {
+  return profile.records[cellId]?.archivedFile ?? null;
 }
 
 /** Adds a practice day, keeping the list unique and sorted. */

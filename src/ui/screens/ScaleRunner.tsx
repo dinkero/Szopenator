@@ -10,18 +10,21 @@
  * note block four pixels wide and the finger numbers unreadable.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { clampToPiano } from '../../core/theory/pitch';
 import { keyContext, keyName } from '../../core/theory/scale';
 import type { TimingGrade } from '../../core/scoring/scoring';
 import { useDrillSession } from '../../game/useDrillSession';
+import { useGhostReplay } from '../../game/useGhostReplay';
 import { getServices } from '../../game/services';
 import type { DrillInstance } from '../../data/drills';
 import { Keyboard } from '../components/Keyboard';
 import { NoteLane } from '../components/NoteLane';
 import { ComboCounter, CountOff, EvennessRibbon, LiveStats, StemIndicator } from '../components/Hud';
 import { ResultsCard } from '../components/ResultsCard';
+import { GhostControls } from '../components/GhostControls';
+import { PersonalBestCelebration } from '../components/PersonalBestCelebration';
 import { MidiControls } from '../components/MidiPanel';
 
 export interface ScaleRunnerProps {
@@ -33,6 +36,17 @@ export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.E
   const session = useDrillSession(instance);
   const services = getServices();
   const [showKeyboardHints, setShowKeyboardHints] = useState(true);
+
+  // The dismissed celebration is tracked by *which* outcome it belonged to, not
+  // by a boolean plus a reset effect. A boolean would need an effect to clear it
+  // on the next attempt, and a setState in an effect body causes exactly the
+  // cascading render the drill cannot spare.
+  const [dismissedOutcome, setDismissedOutcome] = useState<object | null>(null);
+
+  // The ghost is aligned to this drill's first note rather than to time zero,
+  // because the count-off length is a setting and the two attempts need not
+  // share an origin.
+  const ghost = useGhostReplay(instance.cellId, session.timeline.firstNoteMs);
 
   // The computer keyboard is the primary input on the development Mac, so it is
   // attached for the whole screen rather than only while playing.
@@ -77,6 +91,32 @@ export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.E
   const key = keyContext(instance.tonic, 'major');
   const isRunning = session.phase === 'playing' || session.phase === 'countOff';
 
+  // A ghost sounding under a live attempt would be indistinguishable from the
+  // metronome and would make the player's own timing impossible to hear. The
+  // ghost *blocks* stay visible; only the audio stops.
+  const stopGhost = ghost.stop;
+  useEffect(() => {
+    if (isRunning) stopGhost();
+  }, [isRunning, stopGhost]);
+
+  // Derived, so a new attempt automatically gets a new celebration: each outcome
+  // is a fresh object, so one that has not been dismissed cannot match.
+  //
+  // Gated on beating a *previous* best, matching the fanfare in `useDrillSession`
+  // — which deliberately stays silent on a first run. A full-screen takeover with
+  // no sound behind it would read as a glitch, and a first pass is a benchmark
+  // being set rather than a record being broken.
+  const outcome = session.outcome;
+  const showCelebration =
+    session.phase === 'results' &&
+    outcome?.isPersonalBest === true &&
+    outcome.previousBest !== null &&
+    dismissedOutcome !== outcome;
+
+  const dismissCelebration = useCallback(() => {
+    setDismissedOutcome(outcome);
+  }, [outcome]);
+
   return (
     <div className="screen scale-runner">
       <header className="drill-header">
@@ -108,6 +148,7 @@ export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.E
           <ComboCounter combo={session.live.combo} maxCombo={session.live.maxCombo} />
           <StemIndicator combo={session.live.combo} />
           <LiveStats live={session.live} totalNotes={session.timeline.notes.length} />
+          <GhostControls ghost={ghost} drillBpm={instance.bpm} disabled={isRunning} />
         </aside>
 
         <div className="lane-column">
@@ -119,6 +160,7 @@ export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.E
               fromNote={range.from}
               toNote={range.to}
               active={isRunning}
+              ghost={ghost.visible ? ghost.attempt : null}
             />
 
             <AnimatePresence>
@@ -235,6 +277,20 @@ export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.E
               onExit={onExit}
             />
           </div>
+        )}
+      </AnimatePresence>
+
+      {/* Above the results card, and always dismissable: click, any key, or a
+          short timer. */}
+      <AnimatePresence>
+        {showCelebration && (
+          <PersonalBestCelebration
+            composite={outcome.result.composite}
+            previousBest={outcome.previousBest}
+            grade={outcome.result.grade}
+            bpm={instance.bpm}
+            onDismiss={dismissCelebration}
+          />
         )}
       </AnimatePresence>
     </div>

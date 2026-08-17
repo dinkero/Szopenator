@@ -8,6 +8,7 @@ import {
   importProfile,
   isPersonalBest,
   migrateProfile,
+  personalBestArchiveFile,
   withPracticeDay,
   withRecord,
   type DrillRecord,
@@ -61,7 +62,7 @@ describe('migrateProfile', () => {
     const legacy = { totalXp: 500, streak: { current: 3, longest: 5, lastCompletedDay: null } };
     const result = migrateProfile(legacy, NOW);
 
-    expect(result.applied).toEqual([0]);
+    expect(result.applied).toEqual([0, 1]);
     expect(result.reset).toBeNull();
     expect(result.profile.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
     expect(result.profile.totalXp).toBe(500);
@@ -102,6 +103,194 @@ describe('migrateProfile', () => {
     for (const input of hostile) {
       expect(() => migrateProfile(input, NOW)).not.toThrow();
     }
+  });
+});
+
+describe('migrateProfile — version 1 to 2 (archivedFile on records)', () => {
+  /**
+   * A realistic v1 profile: a player 21 days into a streak with several mastery
+   * cells and personal bests. Nothing here may be lost.
+   */
+  const v1Profile = {
+    schemaVersion: 1,
+    createdAt: '2025-12-01T09:00:00.000Z',
+    updatedAt: '2026-01-14T21:30:00.000Z',
+    totalXp: 18_400,
+    streak: { current: 21, longest: 24, lastCompletedDay: '2026-01-14' },
+    cells: {
+      'scaleRunner:0:right': {
+        id: 'scaleRunner:0:right',
+        tier: 'silver',
+        meanComposite: 91.2,
+        attempts: 37,
+        lastPracticedDay: '2026-01-14',
+        bestBpm: 110,
+      },
+      'scaleRunner:7:left': {
+        id: 'scaleRunner:7:left',
+        tier: 'bronze',
+        meanComposite: 78.4,
+        attempts: 9,
+        lastPracticedDay: '2026-01-10',
+        bestBpm: 80,
+      },
+    },
+    records: {
+      'scaleRunner:0:right': {
+        cellId: 'scaleRunner:0:right',
+        bpm: 110,
+        composite: 95.5,
+        grade: 'A',
+        evenness: 89,
+        accuracy: 100,
+        maxCombo: 30,
+        achievedAt: '2026-01-14T21:25:00.000Z',
+      },
+      'scaleRunner:7:left': {
+        cellId: 'scaleRunner:7:left',
+        bpm: 80,
+        composite: 81.2,
+        grade: 'C',
+        evenness: 70,
+        accuracy: 93,
+        maxCombo: 12,
+        achievedAt: '2026-01-10T20:00:00.000Z',
+      },
+    },
+    settings: {
+      inputLatencyOffsetMs: 12,
+      soundMode: 'appVoiced',
+      metronomeEnabled: false,
+      adaptiveMusicEnabled: true,
+      sfxEnabled: true,
+      masterVolume: 0.65,
+      preferredMidiDeviceId: 'p145-usb',
+      countOffBeats: 2,
+    },
+    totalAttempts: 214,
+    practiceDays: ['2026-01-12', '2026-01-13', '2026-01-14'],
+  };
+
+  it('applies exactly the 1 to 2 migration', () => {
+    const result = migrateProfile(v1Profile, NOW);
+    expect(result.applied).toEqual([1]);
+    expect(result.reset).toBeNull();
+    expect(result.profile.schemaVersion).toBe(2);
+  });
+
+  it('keeps the streak intact', () => {
+    // A bug here would destroy the single thing the player would miss most.
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.streak).toEqual({
+      current: 21,
+      longest: 24,
+      lastCompletedDay: '2026-01-14',
+    });
+  });
+
+  it('keeps XP, attempt count and practice days intact', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.totalXp).toBe(18_400);
+    expect(profile.totalAttempts).toBe(214);
+    expect(profile.practiceDays).toEqual(['2026-01-12', '2026-01-13', '2026-01-14']);
+  });
+
+  it('keeps every mastery cell and its tier', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(Object.keys(profile.cells)).toEqual(['scaleRunner:0:right', 'scaleRunner:7:left']);
+    expect(profile.cells['scaleRunner:0:right']).toEqual({
+      id: 'scaleRunner:0:right',
+      tier: 'silver',
+      meanComposite: 91.2,
+      attempts: 37,
+      lastPracticedDay: '2026-01-14',
+      bestBpm: 110,
+    });
+  });
+
+  it('keeps every setting, including the latency offset', () => {
+    // Re-deriving the latency offset would invalidate every stored best.
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.settings.inputLatencyOffsetMs).toBe(12);
+    expect(profile.settings.soundMode).toBe('appVoiced');
+    expect(profile.settings.countOffBeats).toBe(2);
+    expect(profile.settings.preferredMidiDeviceId).toBe('p145-usb');
+    expect(profile.settings.masterVolume).toBe(0.65);
+    expect(profile.settings.metronomeEnabled).toBe(false);
+  });
+
+  it('keeps every personal best score untouched', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.records['scaleRunner:0:right']).toMatchObject({
+      bpm: 110,
+      composite: 95.5,
+      grade: 'A',
+      evenness: 89,
+      accuracy: 100,
+      maxCombo: 30,
+      achievedAt: '2026-01-14T21:25:00.000Z',
+    });
+    expect(profile.records['scaleRunner:7:left']?.composite).toBe(81.2);
+  });
+
+  it('adds archivedFile as null to every pre-existing record', () => {
+    // A v1 profile genuinely does not know which archived file its best was, and
+    // guessing would replay someone else's key.
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(profile.records['scaleRunner:0:right']?.archivedFile).toBeNull();
+    expect(profile.records['scaleRunner:7:left']?.archivedFile).toBeNull();
+  });
+
+  it('reports no ghost available for a migrated record', () => {
+    const { profile } = migrateProfile(v1Profile, NOW);
+    expect(personalBestArchiveFile(profile, 'scaleRunner:0:right')).toBeNull();
+  });
+
+  it('handles a v1 profile with no records at all', () => {
+    const result = migrateProfile({ schemaVersion: 1, totalXp: 10 }, NOW);
+    expect(result.reset).toBeNull();
+    expect(result.profile.records).toEqual({});
+  });
+
+  it('handles a v1 profile whose records field is the wrong type', () => {
+    const result = migrateProfile({ schemaVersion: 1, records: 'gone' }, NOW);
+    expect(result.reset).toBeNull();
+    expect(result.profile.records).toEqual({});
+  });
+
+  it('survives a record entry that is not an object', () => {
+    const result = migrateProfile({ schemaVersion: 1, records: { a: 42, b: null } }, NOW);
+    expect(result.reset).toBeNull();
+    // Coercion repairs them into valid records rather than dropping the profile.
+    expect(result.profile.records.a?.composite).toBe(0);
+    expect(result.profile.records.a?.archivedFile).toBeNull();
+  });
+
+  it('walks the whole chain from version 0 through to current', () => {
+    const legacy = {
+      totalXp: 900,
+      records: { 'scaleRunner:0:right': { composite: 70, grade: 'C' } },
+    };
+    const result = migrateProfile(legacy, NOW);
+
+    expect(result.applied).toEqual([0, 1]);
+    expect(result.profile.schemaVersion).toBe(CURRENT_SCHEMA_VERSION);
+    expect(result.profile.totalXp).toBe(900);
+    expect(result.profile.records['scaleRunner:0:right']?.archivedFile).toBeNull();
+  });
+
+  it('has a migration registered for every version below the current one', () => {
+    // A gap in the chain resets the player's profile, so it is worth asserting
+    // rather than discovering.
+    for (let version = 0; version < CURRENT_SCHEMA_VERSION; version += 1) {
+      const result = migrateProfile({ schemaVersion: version, totalXp: 5 }, NOW);
+      expect(result.reset, `version ${version}`).toBeNull();
+      expect(result.profile.totalXp, `version ${version}`).toBe(5);
+    }
+  });
+
+  it('still refuses a profile from a build newer than version 2', () => {
+    expect(migrateProfile({ schemaVersion: 3, totalXp: 999 }, NOW).reset).toBe('futureVersion');
   });
 });
 
@@ -166,6 +355,42 @@ describe('coerceProfile', () => {
     expect(profile.records.b?.composite).toBe(0);
   });
 
+  it('keeps a plain archive filename on a record', () => {
+    const profile = coerceProfile(
+      { records: { a: { composite: 90, archivedFile: '2026-01-14T21-25-00-000Z-scaleRunner.mid' } } },
+      NOW
+    );
+    expect(profile.records.a?.archivedFile).toBe('2026-01-14T21-25-00-000Z-scaleRunner.mid');
+  });
+
+  it('defaults a missing archive filename to null', () => {
+    expect(coerceProfile({ records: { a: { composite: 90 } } }, NOW).records.a?.archivedFile).toBeNull();
+  });
+
+  it('rejects an archive filename containing a path', () => {
+    // The profile is hand-editable, so the renderer must not pass a traversal
+    // attempt through to the archive reader even though the main process guards
+    // it too.
+    for (const hostile of [
+      '../../etc/passwd',
+      '/etc/passwd',
+      'sub/dir.mid',
+      'windows\\path.mid',
+      '..',
+      '',
+    ]) {
+      const profile = coerceProfile({ records: { a: { archivedFile: hostile } } }, NOW);
+      expect(profile.records.a?.archivedFile, hostile).toBeNull();
+    }
+  });
+
+  it('rejects a non-string archive filename', () => {
+    for (const hostile of [42, true, {}, [], null]) {
+      const profile = coerceProfile({ records: { a: { archivedFile: hostile } } }, NOW);
+      expect(profile.records.a?.archivedFile).toBeNull();
+    }
+  });
+
   it('clamps the latency offset to a sane range', () => {
     // A corrupt offset of 10 seconds would make every note read as a miss.
     expect(
@@ -208,6 +433,7 @@ describe('personal bests', () => {
     accuracy: 95,
     maxCombo: 15,
     achievedAt: NOW,
+    archivedFile: '2026-01-15T10-00-00-000Z-scaleRunner.mid',
   };
 
   it('treats a first attempt as a personal best', () => {
@@ -237,6 +463,49 @@ describe('personal bests', () => {
 
     expect(Object.keys(profile.records)).toHaveLength(2);
     expect(profile.records['scaleRunner:7:right']?.composite).toBe(70);
+  });
+
+  it('stores the archived filename alongside the best', () => {
+    const profile = withRecord(createProfile(NOW), record);
+    expect(personalBestArchiveFile(profile, record.cellId)).toBe(
+      '2026-01-15T10-00-00-000Z-scaleRunner.mid'
+    );
+  });
+
+  it('replaces the archived filename when the best is beaten', () => {
+    // The ghost must always be the performance the score describes.
+    let profile = withRecord(createProfile(NOW), record);
+    profile = withRecord(profile, {
+      ...record,
+      composite: 94,
+      archivedFile: '2026-01-16T09-00-00-000Z-scaleRunner.mid',
+    });
+
+    expect(personalBestArchiveFile(profile, record.cellId)).toBe(
+      '2026-01-16T09-00-00-000Z-scaleRunner.mid'
+    );
+  });
+
+  it('clears the archived filename when a better attempt could not be archived', () => {
+    // Carrying the old filename forward would attach a ghost to a performance it
+    // does not belong to, which is worse than having no ghost.
+    let profile = withRecord(createProfile(NOW), record);
+    profile = withRecord(profile, { ...record, composite: 94, archivedFile: null });
+
+    expect(personalBestArchiveFile(profile, record.cellId)).toBeNull();
+  });
+
+  it('keeps the old filename when the new attempt is not a best', () => {
+    let profile = withRecord(createProfile(NOW), record);
+    profile = withRecord(profile, { ...record, composite: 40, archivedFile: 'worse.mid' });
+
+    expect(personalBestArchiveFile(profile, record.cellId)).toBe(
+      '2026-01-15T10-00-00-000Z-scaleRunner.mid'
+    );
+  });
+
+  it('reports no archive file for a cell with no record', () => {
+    expect(personalBestArchiveFile(createProfile(NOW), 'scaleRunner:5:left')).toBeNull();
   });
 });
 
@@ -270,6 +539,7 @@ describe('export and import', () => {
       accuracy: 100,
       maxCombo: 30,
       achievedAt: NOW,
+      archivedFile: '2026-01-15T10-00-00-000Z-scaleRunner.mid',
     });
 
     const imported = importProfile(exportProfile(original), NOW);
