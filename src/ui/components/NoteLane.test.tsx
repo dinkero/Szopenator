@@ -1,0 +1,294 @@
+/**
+ * @vitest-environment jsdom
+ */
+
+/**
+ * Note lane ghost rendering.
+ *
+ * jsdom has no canvas, so this cannot assert pixels. What it *can* assert is the
+ * thing that would actually break the drill: that adding a ghost never throws,
+ * never restarts the animation loop, and that the ghost is drawn as a distinct
+ * shape from the notes being asked for.
+ *
+ * The 2D context is a recording stub, so the draw calls themselves are
+ * inspectable — which is how "ghosts are drawn behind the expected notes" and
+ * "ghosts carry no finger numbers" become testable rather than aspirational.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import { buildTimeline, scaleExercise } from '../../core/exercise/timeline';
+import { toGhostNotes } from '../../core/ghost/ghost';
+import { noteOff, noteOn } from '../../core/scoring/events';
+import type { TimingGrade } from '../../core/scoring/scoring';
+import { NoteLane } from './NoteLane';
+
+interface DrawCall {
+  readonly op: string;
+  readonly args: readonly unknown[];
+}
+
+let calls: DrawCall[] = [];
+
+/** A 2D context that records what it was asked to draw. */
+function makeRecordingContext(): CanvasRenderingContext2D {
+  const record =
+    (op: string) =>
+    (...args: unknown[]): void => {
+      calls.push({ op, args });
+    };
+
+  return {
+    canvas: null,
+    fillStyle: '',
+    strokeStyle: '',
+    globalAlpha: 1,
+    lineWidth: 1,
+    shadowBlur: 0,
+    shadowColor: '',
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    setTransform: record('setTransform'),
+    clearRect: record('clearRect'),
+    beginPath: record('beginPath'),
+    closePath: record('closePath'),
+    moveTo: record('moveTo'),
+    lineTo: record('lineTo'),
+    arcTo: record('arcTo'),
+    stroke: record('stroke'),
+    fill: record('fill'),
+    fillText: record('fillText'),
+  } as unknown as CanvasRenderingContext2D;
+}
+
+const timeline = buildTimeline(
+  scaleExercise({ startNote: 60, hand: 'right', bpm: 80, subdivision: 'quarter' })
+);
+
+/** A past attempt of the same scale, played slightly unevenly. */
+function ghostAttempt(): ReturnType<typeof toGhostNotes> {
+  const events = [];
+  for (let i = 0; i < 8; i += 1) {
+    const at = timeline.firstNoteMs + i * timeline.msPerNote + (i % 2 === 0 ? 12 : -9);
+    events.push(noteOn(60 + i, at, 60 + i * 6));
+    events.push(noteOff(60 + i, at + 300));
+  }
+  return toGhostNotes(events);
+}
+
+const noResolved = new Map<number, TimingGrade>();
+
+beforeEach(() => {
+  calls = [];
+
+  // Spied rather than assigned: `getContext` is a heavily overloaded signature
+  // covering webgl and bitmaprenderer, and only the 2d path matters here.
+  vi.spyOn(window.HTMLCanvasElement.prototype, 'getContext').mockImplementation(() =>
+    makeRecordingContext()
+  );
+  window.HTMLCanvasElement.prototype.getBoundingClientRect = () =>
+    ({ width: 900, height: 400, top: 0, left: 0, right: 900, bottom: 400, x: 0, y: 0 }) as DOMRect;
+
+  window.ResizeObserver = class {
+    observe(): void {
+      /* no layout in jsdom */
+    }
+    unobserve(): void {
+      /* no layout in jsdom */
+    }
+    disconnect(): void {
+      /* no layout in jsdom */
+    }
+  };
+
+  // Each mounted lane draws exactly one frame, synchronously.
+  //
+  // Keyed on the callback identity rather than a global counter: `draw`
+  // re-schedules itself, so a counter would either recurse forever or starve a
+  // second lane rendered in the same test. Each mount closes over a fresh
+  // `draw`, so a seen-set gives precisely one frame per lane.
+  const drawn = new WeakSet<FrameRequestCallback>();
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    if (!drawn.has(callback)) {
+      drawn.add(callback);
+      callback(0);
+    }
+    return 1;
+  });
+  vi.stubGlobal('cancelAnimationFrame', () => undefined);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('NoteLane without a ghost', () => {
+  it('renders a canvas', () => {
+    const { container } = render(
+      <NoteLane timeline={timeline} elapsedMs={() => 0} resolved={noResolved} active />
+    );
+    expect(container.querySelector('canvas.note-lane')).not.toBeNull();
+  });
+
+  it('draws the expected notes once they are inside the look-ahead window', () => {
+    render(
+      <NoteLane timeline={timeline} elapsedMs={() => timeline.firstNoteMs} resolved={noResolved} active />
+    );
+    expect(calls.filter((c) => c.op === 'fill').length).toBeGreaterThan(0);
+  });
+
+  it('draws no note blocks before anything is within the look-ahead window', () => {
+    // A four-beat count-off at 80 bpm is 3000 ms, past the 2600 ms window, so
+    // the lane correctly shows only gridlines at time zero.
+    render(<NoteLane timeline={timeline} elapsedMs={() => 0} resolved={noResolved} active />);
+    expect(calls.filter((c) => c.op === 'fill')).toHaveLength(0);
+  });
+
+  it('survives a missing 2D context', () => {
+    // A machine with no canvas acceleration, and jsdom itself.
+    vi.spyOn(window.HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null);
+    expect(() =>
+      render(<NoteLane timeline={timeline} elapsedMs={() => 0} resolved={noResolved} active />)
+    ).not.toThrow();
+  });
+});
+
+describe('NoteLane with a ghost', () => {
+  it('renders without throwing', () => {
+    expect(() =>
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => timeline.firstNoteMs}
+          resolved={noResolved}
+          active
+          ghost={ghostAttempt()}
+        />
+      )
+    ).not.toThrow();
+  });
+
+  it('draws strictly more than the drill alone does', () => {
+    render(<NoteLane timeline={timeline} elapsedMs={() => timeline.firstNoteMs} resolved={noResolved} active />);
+    const withoutGhost = calls.length;
+
+    calls = [];
+    render(
+      <NoteLane
+        timeline={timeline}
+        elapsedMs={() => timeline.firstNoteMs}
+        resolved={noResolved}
+        active
+        ghost={ghostAttempt()}
+      />
+    );
+
+    expect(calls.length).toBeGreaterThan(withoutGhost);
+  });
+
+  it('outlines ghost blocks as well as filling them', () => {
+    // Hollow outlines are what make a ghost readable as a past performance
+    // rather than as a note to play.
+    render(<NoteLane timeline={timeline} elapsedMs={() => timeline.firstNoteMs} resolved={noResolved} active />);
+    const strokesWithout = calls.filter((c) => c.op === 'stroke').length;
+
+    calls = [];
+    render(
+      <NoteLane
+        timeline={timeline}
+        elapsedMs={() => timeline.firstNoteMs}
+        resolved={noResolved}
+        active
+        ghost={ghostAttempt()}
+      />
+    );
+
+    expect(calls.filter((c) => c.op === 'stroke').length).toBeGreaterThan(strokesWithout);
+  });
+
+  it('never draws a finger number for a ghost note', () => {
+    // MIDI cannot report which finger pressed a key, so a replay cannot reveal
+    // fingering. The ghost pass must add no text at all.
+    render(<NoteLane timeline={timeline} elapsedMs={() => timeline.firstNoteMs} resolved={noResolved} active />);
+    const textWithout = calls.filter((c) => c.op === 'fillText').length;
+
+    calls = [];
+    render(
+      <NoteLane
+        timeline={timeline}
+        elapsedMs={() => timeline.firstNoteMs}
+        resolved={noResolved}
+        active
+        ghost={ghostAttempt()}
+      />
+    );
+
+    expect(calls.filter((c) => c.op === 'fillText')).toHaveLength(textWithout);
+  });
+
+  it('handles an empty ghost', () => {
+    expect(() =>
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => 0}
+          resolved={noResolved}
+          active
+          ghost={toGhostNotes([])}
+        />
+      )
+    ).not.toThrow();
+  });
+
+  it('handles a ghost far outside the visible window', () => {
+    // Culling must not depend on the ghost overlapping the drill at all.
+    const distant = toGhostNotes([noteOn(60, 900_000), noteOff(60, 900_200)]);
+    expect(() =>
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => 0}
+          resolved={noResolved}
+          active
+          ghost={distant}
+        />
+      )
+    ).not.toThrow();
+  });
+
+  it('handles a ghost with notes outside the drawn key range', () => {
+    // A best set in a different octave must not draw off-canvas or throw.
+    const outOfRange = toGhostNotes([noteOn(24, 0), noteOff(24, 200), noteOn(104, 300), noteOff(104, 500)]);
+    expect(() =>
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => 0}
+          resolved={noResolved}
+          active
+          ghost={outOfRange}
+          fromNote={60}
+          toNote={72}
+        />
+      )
+    ).not.toThrow();
+  });
+
+  it('handles a very long ghost note spanning the whole lane', () => {
+    const held = toGhostNotes([noteOn(60, 0)], { endMs: 60_000 });
+    expect(() =>
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => 30_000}
+          resolved={noResolved}
+          active
+          ghost={held}
+        />
+      )
+    ).not.toThrow();
+  });
+});

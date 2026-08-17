@@ -262,6 +262,23 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
     const previousLevel = levelForXp(profile.totalXp);
     const newLevel = levelForXp(profile.totalXp + xp.total);
 
+    // Archived *before* the profile is updated, so a new personal best can
+    // record which file it came from. The archive index only carries `drillId`
+    // — `scaleRunner`, not the key or the hand — so without the filename on the
+    // record there is no reliable way to find a cell's best attempt again, and
+    // ghost replay would be guessing. `save` swallows its own errors and
+    // resolves to `null`, so this cannot delay or block the results card.
+    const archived = await recorder.save(
+      {
+        drillId: instance.drillId,
+        bpm: instance.bpm,
+        composite: result.composite,
+        grade: result.grade,
+        label: instance.label,
+      },
+      line.totalMs
+    );
+
     updateProfile((current) => {
       let next = {
         ...current,
@@ -279,23 +296,13 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
         accuracy: result.accuracy,
         maxCombo: result.maxCombo,
         achievedAt: new Date().toISOString(),
+        archivedFile: archived?.file ?? null,
       });
       return next;
     });
 
     // XP just earned must not sit in a debounce timer.
     await flushProfileSave();
-
-    const archived = await recorder.save(
-      {
-        drillId: instance.drillId,
-        bpm: instance.bpm,
-        composite: result.composite,
-        grade: result.grade,
-        label: instance.label,
-      },
-      line.totalMs
-    );
 
     if (personalBest && previous !== null) sfx.personalBest();
     else if (newLevel > previousLevel) sfx.levelUp();

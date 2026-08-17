@@ -23,6 +23,7 @@ import {
   type MidiNote,
 } from '../../core/theory/pitch';
 import type { NoteTimeline } from '../../core/exercise/timeline';
+import type { GhostAttempt } from '../../core/ghost/ghost';
 import type { TimingGrade } from '../../core/scoring/scoring';
 
 export interface NoteLaneProps {
@@ -36,6 +37,17 @@ export interface NoteLaneProps {
   /** How far ahead the lane shows, in milliseconds. */
   readonly lookAheadMs?: number;
   readonly active: boolean;
+  /**
+   * The personal-best attempt, drawn as translucent ghost blocks behind the
+   * expected notes. Already aligned to this timeline by the caller.
+   *
+   * Ghosts are the player's *past performance*, not notes being asked for, so
+   * they are drawn in a different colour, at a lower opacity, as hollow outlines
+   * offset to one side, and without finger numbers. A ghost that looked like a
+   * target would make the lane unreadable, and fingering is prescribed rather
+   * than detected — a replay cannot reveal which finger was used.
+   */
+  readonly ghost?: GhostAttempt | null;
 }
 
 /** Colours are read from CSS variables so the theme stays restylable. */
@@ -53,6 +65,7 @@ export function NoteLane({
   toNote = PIANO_HIGHEST_NOTE,
   lookAheadMs = 2600,
   active,
+  ghost = null,
 }: NoteLaneProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -63,12 +76,16 @@ export function NoteLane({
   const elapsedRef = useRef(elapsedMs);
   const resolvedRef = useRef(resolved);
   const activeRef = useRef(active);
+  // The ghost rides a ref too, so toggling it on or off never restarts the draw
+  // loop mid-attempt.
+  const ghostRef = useRef(ghost);
 
   useEffect(() => {
     elapsedRef.current = elapsedMs;
     resolvedRef.current = resolved;
     activeRef.current = active;
-  }, [elapsedMs, resolved, active]);
+    ghostRef.current = ghost;
+  }, [elapsedMs, resolved, active, ghost]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -86,6 +103,7 @@ export function NoteLane({
       crossing: themeColour('--neon-magenta', '#ff2ea6'),
       line: themeColour('--line-strong', 'rgba(140,160,210,0.3)'),
       text: themeColour('--text-bright', '#f2f6ff'),
+      ghost: themeColour('--grade-ghost', '#a86bff'),
     };
 
     let frame = 0;
@@ -153,6 +171,50 @@ export function NoteLane({
       context.lineTo(width, hitLineY);
       context.stroke();
       context.globalAlpha = 1;
+
+      // Ghost notes first, so they sit *behind* the notes being asked for.
+      //
+      // Deliberately drawn as narrow hollow outlines offset to the right of the
+      // key, in the ghost colour, at low opacity, with no finger numbers. A
+      // ghost is what the player did last time, not a target: if it read like a
+      // note to play, the lane would be unreadable and the drill unfair.
+      const ghostAttempt = ghostRef.current;
+      if (ghostAttempt !== null) {
+        context.lineWidth = 1.5;
+
+        for (const note of ghostAttempt.notes) {
+          const delta = note.timeMs - now;
+          if (delta > lookAheadMs) break;
+
+          const noteHeight = Math.max(6, (note.durationMs / lookAheadMs) * hitLineY);
+          const y = hitLineY - (delta / lookAheadMs) * hitLineY - noteHeight;
+          // Overlap rather than onset culling, or a long ghost would vanish
+          // while its block was still on screen.
+          if (y > height || y + noteHeight < 0) continue;
+
+          const { x, w } = xForNote(note.note, width);
+          // Offset to the right and narrowed, so a ghost and the note it is
+          // being compared against are legible side by side rather than stacked.
+          const ghostWidth = Math.max(3, w * 0.42);
+          const ghostX = x + w - ghostWidth - 1;
+
+          // Recorded velocity drives opacity: an uneven past performance looks
+          // uneven, which is the whole point of comparing against it.
+          const weight = Math.min(1, Math.max(0.25, note.velocity / 110));
+
+          context.globalAlpha = 0.16 * weight;
+          context.fillStyle = colours.ghost;
+          roundedRect(context, ghostX, y, ghostWidth, noteHeight, 2);
+          context.fill();
+
+          context.globalAlpha = 0.5 * weight;
+          context.strokeStyle = colours.ghost;
+          roundedRect(context, ghostX, y, ghostWidth, noteHeight, 2);
+          context.stroke();
+        }
+
+        context.globalAlpha = 1;
+      }
 
       // Notes. Only those inside the window are drawn, so a long run costs the
       // same per frame as a short one.

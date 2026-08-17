@@ -134,9 +134,8 @@ describe('App', () => {
       await Promise.resolve();
     });
 
-    // Asserted against the constant rather than a literal: the schema version
-    // is expected to rise, and this test is about the screen rendering it, not
-    // about which version it happens to be.
+    // Asserted against the constant rather than a literal, so a future schema
+    // bump does not fail a test that is really about the screen rendering.
     await waitFor(() => {
       expect(screen.getByText(new RegExp(`Schema v${CURRENT_SCHEMA_VERSION}`))).toBeDefined();
     });
@@ -159,6 +158,51 @@ describe('App', () => {
       const select = screen.getByDisplayValue(/my piano makes the sound/i);
       expect(select).toBeDefined();
     });
+  });
+
+  it('shows the ghost panel on the drill screen with no archive available', async () => {
+    // No preload bridge means no MIDI archive, which is the normal state under
+    // plain `vite` and in this test. The panel must explain itself rather than
+    // show dead controls or crash.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Start the challenge').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Your ghost')).toBeDefined();
+    });
+
+    // A cell with no personal best yet, which is the honest first-run message.
+    await waitFor(() => {
+      expect(screen.getByText(/No ghost yet/i)).toBeDefined();
+    });
+  });
+
+  it('never claims a ghost can reveal fingering', async () => {
+    // Fingering is prescribed, never detected. A replayed attempt cannot show
+    // which finger was used, and the UI must not imply otherwise.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Start the challenge').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Your ghost')).toBeDefined();
+    });
+
+    const text = document.body.textContent;
+    expect(text).not.toMatch(/finger(ing)? (you|used|detected)/i);
   });
 
   it('navigates into the skill tree and back out', async () => {

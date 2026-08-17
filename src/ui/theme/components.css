@@ -1058,3 +1058,138 @@ input[type='checkbox'] {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Ghost replay (Phase 2, task 21)
+
+   Appended as a block rather than woven into the sections above, so it can be
+   moved or restyled wholesale without touching anything else.
+   --------------------------------------------------------------------------- */
+
+.ghost-panel {
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  /* Tinted with the ghost colour so the panel reads as belonging to the
+     outlined blocks in the lane rather than to the live HUD. */
+  border-color: color-mix(in srgb, var(--grade-ghost) 30%, transparent);
+}
+
+.ghost-panel h3 {
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--grade-ghost);
+  margin: 0;
+}
+
+.ghost-note-line {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ghost-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ghost-play {
+  padding: var(--sp-2) var(--sp-4);
+  font-size: 13px;
+  border-color: color-mix(in srgb, var(--grade-ghost) 50%, transparent);
+  color: var(--grade-ghost);
+}
+
+.ghost-play:hover:not(:disabled) {
+  border-color: var(--grade-ghost);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--grade-ghost) 35%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   New personal best celebration
+
+   Sits above the results card. Always dismissable: click, any key, or a timer.
+   --------------------------------------------------------------------------- */
+
+.pb-celebration {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: radial-gradient(
+    ellipse 60% 50% at 50% 50%,
+    rgba(255, 46, 166, 0.22),
+    rgba(5, 6, 15, 0.9) 70%
+  );
+  backdrop-filter: blur(3px);
+}
+
+.pb-celebration-sparks {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.pb-spark {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--neon-cyan);
+  box-shadow: 0 0 16px var(--neon-cyan);
+}
+
+.pb-celebration-body {
+  position: relative;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-7);
+}
+
+.pb-celebration-kicker {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: var(--neon-magenta);
+  text-shadow: var(--glow-md);
+}
+
+.pb-celebration-grade {
+  font-family: var(--font-display);
+  font-size: 128px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent-primary);
+  text-shadow: var(--glow-lg);
+}
+
+.pb-celebration-score {
+  font-size: 34px;
+  color: var(--text-bright);
+}
+
+.pb-celebration-line {
+  margin: var(--sp-2) 0 0;
+  max-width: 30ch;
+  color: var(--text-normal);
+}
+
+.pb-celebration-hint {
+  margin-top: var(--sp-4);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

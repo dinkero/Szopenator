@@ -21,6 +21,8 @@ import { InputBus } from '../midi/InputBus';
 import { VirtualKeyboard, KEY_LAYOUT } from '../midi/VirtualKeyboard';
 import { AttemptRecorder } from '../midi/recorder';
 import { closeDanglingNotes, writeSmf } from '../midi/smf';
+import { readSmf } from '../midi/smfRead';
+import { toGhostNotes } from '../core/ghost/ghost';
 import { makeInstance, rungIndexFor } from '../data/drills';
 
 /** Stub event target so the virtual keyboard can be driven synthetically. */
@@ -332,5 +334,109 @@ describe('full drill loop via the virtual keyboard', () => {
     recorder.stop();
 
     expect(recorder.captured()[0]?.time).toBe(first.timeMs);
+  });
+
+  /* ---------------------------------------------------------------------- */
+  /* Ghost replay round trip                                                 */
+  /* ---------------------------------------------------------------------- */
+
+  describe('archive round trip into a ghost', () => {
+    /**
+     * The other half of the vertical slice: an attempt that has been archived
+     * must come back out of the archive as the same performance.
+     *
+     * This is what ghost replay depends on end to end — bus, recorder, SMF
+     * writer, SMF reader, ghost builder — with no React, no hardware and no
+     * Web Audio.
+     */
+    function archiveAPerfectRun(): Uint8Array {
+      recorder.start();
+      bus.startAttempt(0);
+      playPerfectly();
+      recorder.stop();
+      bus.endAttempt();
+
+      return writeSmf(closeDanglingNotes(recorder.captured(), timeline.totalMs), {
+        bpm: instance.bpm,
+        trackName: instance.label,
+        description: 'Szopenator scaleRunner',
+      });
+    }
+
+    it('recovers one ghost note per note played', () => {
+      const ghost = toGhostNotes(readSmf(archiveAPerfectRun())?.events ?? []);
+      expect(ghost.notes).toHaveLength(timeline.notes.length);
+    });
+
+    it('recovers the exact pitches that were played', () => {
+      const ghost = toGhostNotes(readSmf(archiveAPerfectRun())?.events ?? []);
+      expect(ghost.notes.map((n) => n.note)).toEqual(timeline.notes.map((n) => n.note));
+    });
+
+    it('recovers onsets to within a tick of the archive grid', () => {
+      // The archive quantises to 480 ticks per quarter; at 60 bpm that is about
+      // 2 ms, which is far inside the 35 ms "perfect" window.
+      const ghost = toGhostNotes(readSmf(archiveAPerfectRun())?.events ?? []);
+      const tickMs = 60_000 / instance.bpm / 480;
+
+      for (const [index, expected] of timeline.notes.entries()) {
+        expect(ghost.notes[index]?.timeMs ?? 0).toBeCloseTo(expected.timeMs, -Math.log10(tickMs));
+      }
+    });
+
+    it('recovers the tempo the attempt was played at', () => {
+      expect(readSmf(archiveAPerfectRun())?.initialBpm).toBeCloseTo(instance.bpm, 2);
+    });
+
+    it('recovers note durations rather than assuming them', () => {
+      const ghost = toGhostNotes(readSmf(archiveAPerfectRun())?.events ?? []);
+      // Every key was held 200 ms, and every release was captured.
+      for (const note of ghost.notes) {
+        expect(note.releaseAssumed).toBe(false);
+        expect(note.durationMs).toBeCloseTo(200, 0);
+      }
+    });
+
+    it('re-scores a replayed attempt to the same grade it earned', () => {
+      // The strongest possible statement that the archive is faithful: the
+      // events read back score identically to the events that were played.
+      const bytes = archiveAPerfectRun();
+      // Scored after the run, from the same capture the file was written from.
+      const live = scoreAttempt(timeline, recorder.captured());
+      const replayed = scoreAttempt(timeline, readSmf(bytes)?.events ?? []);
+
+      expect(replayed.grade).toBe('S');
+      expect(replayed.accuracy).toBe(100);
+      expect(replayed.counts.miss).toBe(0);
+      expect(live.grade).toBe(replayed.grade);
+    });
+
+    it('applies the latency offset when re-scoring a replay, exactly as live', () => {
+      // Scoring must never silently skip the offset on the replay path, or a
+      // ghost would be judged by different rules than the attempt that made it.
+      const bytes = archiveAPerfectRun();
+      const events = readSmf(bytes)?.events ?? [];
+
+      const uncorrected = scoreAttempt(timeline, events);
+      const corrected = scoreAttempt(timeline, events, { inputLatencyOffsetMs: 100 });
+
+      expect(corrected.composite).toBeLessThan(uncorrected.composite);
+    });
+
+    it('carries no fingering through the archive', () => {
+      // MIDI cannot report which finger pressed a key, and neither can a file.
+      const ghost = toGhostNotes(readSmf(archiveAPerfectRun())?.events ?? []);
+      for (const note of ghost.notes) expect(note).not.toHaveProperty('finger');
+    });
+
+    it('survives an archived attempt that was truncated on disk', () => {
+      const bytes = archiveAPerfectRun();
+      const torn = bytes.slice(0, Math.floor(bytes.length * 0.6));
+
+      // Fewer notes, no exception: a partial ghost beats a crashed drill screen.
+      const smf = readSmf(torn);
+      expect(smf).not.toBeNull();
+      expect(() => toGhostNotes(smf?.events ?? [])).not.toThrow();
+    });
   });
 });
