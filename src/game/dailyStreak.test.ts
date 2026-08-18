@@ -390,6 +390,47 @@ describe('the clean first attempt bonus', () => {
     expect(currentStreak().current).toBe(1);
   });
 
+  it('is forfeited by attempts spent before this session existed', async () => {
+    /*
+     * The tempo back-off mounts a *new* session on the easier instance, which
+     * restarts the in-session attempt counter at zero. Without `priorAttempts`
+     * that remount would hand back first-attempt status, and because a lower rung
+     * is easier, backing off would be strictly better bonus farming than plain
+     * retrying — the opposite of what the counter is for.
+     *
+     * Asserted here rather than only through the screen because the pending check
+     * independently withholds the bonus once the day is complete, which masks this
+     * guard end-to-end. Both are wanted: one is about the day, this one is about
+     * the attempt.
+     */
+    setProfile({ current: 0, longest: 0, lastCompletedDay: null });
+    const { bus } = installServices(4000);
+
+    const { result } = renderHook(() =>
+      useDrillSession(INSTANCE, { isDaily: true, priorAttempts: 1 })
+    );
+    const outcome = await runAttempt(() => result.current, bus);
+
+    expect(outcome.result.grade).toBe('S');
+    expect(outcome.xp.dailyChallengeBonus).toBe(1);
+    // The streak still advances: showing up is what it counts.
+    expect(currentStreak().current).toBe(1);
+  });
+
+  it('still pays when the caller reports no prior attempts', async () => {
+    // The mirror of the case above, so `priorAttempts` cannot pass by simply
+    // suppressing the bonus everywhere.
+    setProfile({ current: 0, longest: 0, lastCompletedDay: null });
+    const { bus } = installServices(4000);
+
+    const { result } = renderHook(() =>
+      useDrillSession(INSTANCE, { isDaily: true, priorAttempts: 0 })
+    );
+    const outcome = await runAttempt(() => result.current, bus);
+
+    expect(outcome.xp.dailyChallengeBonus).toBe(1.5);
+  });
+
   it('is not paid again once the day is already complete', async () => {
     setProfile({ current: 0, longest: 0, lastCompletedDay: null });
     const { bus } = installServices(4000);

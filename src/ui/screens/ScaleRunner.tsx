@@ -10,7 +10,7 @@
  * note block four pixels wide and the finger numbers unreadable.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { clampToPiano } from '../../core/theory/pitch';
 import { keyContext, keyName } from '../../core/theory/scale';
@@ -20,7 +20,7 @@ import { useGhostReplay } from '../../game/useGhostReplay';
 import { useAppVoice } from '../../game/useAppVoice';
 import { useProfileStore } from '../../game/profileStore';
 import { getServices } from '../../game/services';
-import type { DrillInstance } from '../../data/drills';
+import { suggestTempoBackOff, type DrillInstance } from '../../data/drills';
 import { Keyboard } from '../components/Keyboard';
 import { NoteLane } from '../components/NoteLane';
 import { ComboCounter, CountOff, EvennessRibbon, LiveStats, StemIndicator } from '../components/Hud';
@@ -42,15 +42,56 @@ export interface ScaleRunnerProps {
    * mode, a test — cannot accidentally award streak credit.
    */
   readonly isDaily?: boolean;
+  /**
+   * Swaps the drill this screen is running, for the tempo back-off offer.
+   *
+   * The instance is owned by the caller's screen state and `useDrillSession` is
+   * keyed to it, so the change has to be lifted rather than held here: a local
+   * override would leave the owner still believing the player is at the old
+   * tempo, and every other consumer of `instance` on this screen — the header,
+   * the ghost's cell id, the keyboard range — would have to be re-plumbed
+   * through it. Optional, so a caller that does not own an instance simply gets
+   * no offer instead of a button that cannot work.
+   *
+   * `attemptsSoFar` is handed back with it so the caller can seed the next
+   * session's `priorAttempts` without having to know how the counter works.
+   */
+  readonly onChangeInstance?: (instance: DrillInstance, attemptsSoFar: number) => void;
+  /**
+   * Attempts already spent on this drill before this screen mounted.
+   *
+   * Non-zero only when the screen was re-mounted as the continuation of an
+   * earlier run — currently only the tempo back-off. Forwarded straight into the
+   * session so the clean-first-attempt bonus cannot be reset by descending the
+   * ladder.
+   */
+  readonly priorAttempts?: number;
+  /**
+   * Runs the drill immediately on mount instead of waiting for the Start button.
+   *
+   * Set only when this mount continues an earlier run — again, only the tempo
+   * back-off. Taking the offer is a deliberate "run it again, slower", so landing
+   * the player on a fresh Ready prompt would make one decision cost two clicks
+   * and read as if the offer had not been taken.
+   *
+   * This does not violate the rule that `AudioEngine.start()` is awaited inside a
+   * user gesture. The offer can only exist after a *completed* attempt, which
+   * means the context was already created inside the click that began that
+   * attempt; `start()` is idempotent and only resumes here.
+   */
+  readonly autoStart?: boolean;
   readonly onExit: () => void;
 }
 
 export function ScaleRunner({
   instance,
   isDaily = false,
+  onChangeInstance,
+  priorAttempts = 0,
+  autoStart = false,
   onExit,
 }: ScaleRunnerProps): React.JSX.Element {
-  const session = useDrillSession(instance, { isDaily });
+  const session = useDrillSession(instance, { isDaily, priorAttempts });
   const services = getServices();
   const soundMode = useProfileStore((s) => s.profile.settings.soundMode);
   const [showKeyboardHints, setShowKeyboardHints] = useState(true);
@@ -79,6 +120,22 @@ export function ScaleRunner({
       services.keyboard.detach();
     };
   }, [services]);
+
+  /*
+   * Auto-start, for a mount that continues an earlier run.
+   *
+   * Guarded by a ref rather than by the phase, because the phase returns to
+   * `idle` on abandon and pause: keying off it would silently re-arm the drill
+   * every time the player stopped. The ref fires once per mount, and taking the
+   * offer produces a new mount, which is the only event that should re-arm it.
+   */
+  const autoStartedRef = useRef(false);
+  const startSession = session.start;
+  useEffect(() => {
+    if (!autoStart || autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    void startSession();
+  }, [autoStart, startSession]);
 
   // Crop the lane and diagram to the exercise's range plus a margin, so blocks
   // stay wide enough to carry a finger number.
@@ -139,6 +196,58 @@ export function ScaleRunner({
   const dismissCelebration = useCallback(() => {
     setDismissedOutcome(outcome);
   }, [outcome]);
+
+  /*
+   * The tempo back-off offer.
+   *
+   * `suggestTempoBackOff` is pure and total — it returns `null` at or above a C,
+   * at the bottom of the ladder, and for an off-ladder tempo — so it is safe to
+   * call on every finished outcome and needs no phase guard of its own. The
+   * `DrillResult` satisfies `BackOffInput` structurally, crossing hits included,
+   * which is what lets the message name a shaky crossing.
+   *
+   * Held as `null` while there is no outcome so the card's own both-props gate
+   * keeps the offer inert rather than rendering a button with nothing behind it.
+   */
+  const backOff = useMemo(
+    () => (outcome === null ? null : suggestTempoBackOff(instance, outcome.result)),
+    [outcome, instance]
+  );
+
+  /**
+   * Takes the offer.
+   *
+   * Handing the easier instance *up* rather than storing it here keeps one source
+   * of truth for the active drill: the owner replaces its screen state, this
+   * screen re-mounts on the new instance, and the finished session is torn down
+   * instead of lingering in `results` behind a timeline it no longer matches.
+   *
+   * `session.attemptCount()` travels with it, which is the whole Daily Challenge
+   * question. Two things are decided here, deliberately differently:
+   *
+   *  - **Streak credit survives.** The backed-off run is still a daily attempt —
+   *    `isDaily` is passed through unchanged by the owner — because the streak
+   *    counts days the player showed up for, not tempos they conquered. Backing
+   *    off is the response the curriculum actually prescribes ("back up and
+   *    review the slower tempos"), so a design that quietly withdrew streak
+   *    credit for following that advice would punish the correct choice. In
+   *    practice the first attempt has already advanced the streak anyway; what
+   *    matters is that taking the offer never *costs* it.
+   *  - **The clean-first-attempt bonus does not survive.** It is specified for a
+   *    clean *first* attempt, and the attempt counter exists so the bonus cannot
+   *    be farmed by rerunning until the grade lands. Dropping a rung makes the
+   *    drill easier, so a bonus that reset on back-off would be strictly better
+   *    farming than plain retrying. Carrying the count forward closes that, and
+   *    `isDailyChallengePending` independently withholds it once the day is
+   *    already complete.
+   */
+  const attemptCount = session.attemptCount;
+  const takeBackOff = useCallback(
+    (easier: DrillInstance) => {
+      onChangeInstance?.(easier, attemptCount());
+    },
+    [onChangeInstance, attemptCount]
+  );
 
   return (
     <div className="screen scale-runner">
@@ -305,6 +414,8 @@ export function ScaleRunner({
                 void session.retry();
               }}
               onExit={onExit}
+              backOff={backOff}
+              {...(onChangeInstance !== undefined ? { onBackOff: takeBackOff } : {})}
             />
           </div>
         )}

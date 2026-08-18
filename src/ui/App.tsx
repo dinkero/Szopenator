@@ -24,7 +24,21 @@ type Screen =
   | { readonly name: 'skillTree' }
   | { readonly name: 'mastery' }
   | { readonly name: 'stats' }
-  | { readonly name: 'drill'; readonly instance: DrillInstance; readonly isDaily: boolean };
+  | {
+      readonly name: 'drill';
+      readonly instance: DrillInstance;
+      readonly isDaily: boolean;
+      /**
+       * Set when this drill was entered by taking the tempo back-off rather than
+       * from a card, and carries the attempts already spent on the way here.
+       *
+       * One field rather than two flags, because "this is a continuation" is a
+       * single fact with two consequences: the run starts immediately, and the
+       * clean-first-attempt bonus stays spent. Splitting them would allow the
+       * nonsense state of an auto-started run that thinks it is a first attempt.
+       */
+      readonly continuedFrom: { readonly attempts: number } | null;
+    };
 
 export function App(): React.JSX.Element {
   const [screen, setScreen] = useState<Screen>({ name: 'home' });
@@ -69,7 +83,7 @@ export function App(): React.JSX.Element {
               >
                 <Home
                   onStartDrill={(instance, isDaily) => {
-                    setScreen({ name: 'drill', instance, isDaily });
+                    setScreen({ name: 'drill', instance, isDaily, continuedFrom: null });
                   }}
                   onOpenSettings={() => {
                     setScreen({ name: 'settings' });
@@ -89,7 +103,14 @@ export function App(): React.JSX.Element {
 
             {screen.name === 'drill' && (
               <motion.div
-                key={`drill-${screen.instance.cellId}-${screen.instance.bpm}`}
+                /* The key identifies the *rung*, not just the drill, and it is
+                   load-bearing rather than cosmetic: `useDrillSession` derives
+                   its timeline and seeds its attempt counter at mount, so a
+                   changed instance must produce a new mount. Without the
+                   subdivision and bpm in here, taking the tempo back-off would
+                   leave the old session sitting in `results` behind a timeline it
+                   no longer matches. */
+                key={`drill-${screen.instance.cellId}-${screen.instance.subdivision}-${screen.instance.bpm}`}
                 initial={{ opacity: 0, scale: 0.99 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.99 }}
@@ -102,6 +123,30 @@ export function App(): React.JSX.Element {
                 <ScaleRunner
                   instance={screen.instance}
                   isDaily={screen.isDaily}
+                  priorAttempts={screen.continuedFrom?.attempts ?? 0}
+                  autoStart={screen.continuedFrom !== null}
+                  /* The active instance lives here, in one place. The tempo
+                     back-off replaces it rather than the drill screen holding a
+                     local override, so the screen state, the `motion.div` key,
+                     the session and the results card can never disagree about
+                     which rung the player is on — and the finished session is
+                     torn down instead of lingering behind a stale timeline.
+
+                     `isDaily` is deliberately preserved: a backed-off run is
+                     still the day's daily attempt. The curriculum's own advice is
+                     to back up and review slower tempos, and withdrawing streak
+                     credit for following it would punish the right choice. The
+                     attempt count travels with the swap, so the clean-first
+                     bonus is still spent — descending the ladder must not be a
+                     cheaper way to farm it than retrying. */
+                  onChangeInstance={(instance, attemptsSoFar) => {
+                    setScreen({
+                      name: 'drill',
+                      instance,
+                      isDaily: screen.isDaily,
+                      continuedFrom: { attempts: attemptsSoFar },
+                    });
+                  }}
                   onExit={() => {
                     setScreen({ name: 'home' });
                   }}
@@ -123,7 +168,7 @@ export function App(): React.JSX.Element {
                     setScreen({ name: 'home' });
                   }}
                   onStartDrill={(instance) => {
-                    setScreen({ name: 'drill', instance, isDaily: false });
+                    setScreen({ name: 'drill', instance, isDaily: false, continuedFrom: null });
                   }}
                   onOpenMasteryGrid={() => {
                     setScreen({ name: 'mastery' });
@@ -146,7 +191,7 @@ export function App(): React.JSX.Element {
                     setScreen({ name: 'home' });
                   }}
                   onStartDrill={(instance) => {
-                    setScreen({ name: 'drill', instance, isDaily: false });
+                    setScreen({ name: 'drill', instance, isDaily: false, continuedFrom: null });
                   }}
                 />
               </motion.div>

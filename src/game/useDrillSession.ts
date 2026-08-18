@@ -101,6 +101,12 @@ export interface DrillSession {
   abandon: () => void;
   /** Attempt time in ms; read from a ref, for the animation loop. */
   elapsedMs: () => number;
+  /**
+   * Attempts started on this drill so far, including `priorAttempts` and every
+   * retry. A function, not a value, because it lives in a ref and no render
+   * depends on it — the same reason `elapsedMs` is a function.
+   */
+  attemptCount: () => number;
 }
 
 /** How many recent hits to keep for the flash overlay. */
@@ -116,6 +122,18 @@ export interface DrillSessionOptions {
    * Streak credit therefore has to be told, not inferred.
    */
   readonly isDaily?: boolean;
+  /**
+   * Attempts the player already made on this drill before this session began.
+   *
+   * Retrying inside one session is counted by `attemptCountRef`, but a *new*
+   * session starts that count at zero — and taking the tempo back-off offer
+   * deliberately mounts a fresh session on the easier instance. Without this,
+   * that remount would silently restore "first attempt" status and with it the
+   * Daily Challenge's clean-first-attempt bonus, which is exactly the farming
+   * the counter exists to prevent. The caller that knows the run descends from
+   * an earlier attempt says so here.
+   */
+  readonly priorAttempts?: number;
 }
 
 export function useDrillSession(
@@ -161,8 +179,12 @@ export function useDrillSession(
    *
    * A ref, not state: it must be readable inside the completion callback without
    * being a dependency of it, and nothing renders from it.
+   *
+   * Seeded from `priorAttempts` so that a session mounted as the continuation of
+   * an earlier one — the tempo back-off — cannot hand back a first attempt the
+   * player has already spent.
    */
-  const attemptCountRef = useRef(0);
+  const attemptCountRef = useRef(options.priorAttempts ?? 0);
 
   // Refs are synced in an effect, never during render: a discarded concurrent
   // render must not publish state that was never committed.
@@ -190,6 +212,8 @@ export function useDrillSession(
     if (pausedAtRef.current !== null) return pausedAtRef.current - start;
     return performance.now() - start;
   }, []);
+
+  const attemptCount = useCallback((): number => attemptCountRef.current, []);
 
   /* ---------------------------------------------------------------------- */
   /* Input handling                                                          */
@@ -625,6 +649,7 @@ export function useDrillSession(
     retry,
     abandon,
     elapsedMs,
+    attemptCount,
   };
 }
 
