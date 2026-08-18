@@ -18,8 +18,10 @@ import {
   TEMPO_LADDER,
   difficultyLadder,
   ladderIndex,
+  previousRung,
   type Subdivision,
 } from '../core/exercise/timeline';
+import { GRADE_THRESHOLDS } from '../core/scoring/scoring';
 import { cellId, type MasteryCell } from '../core/progression/mastery';
 import { selectQuestCells } from '../core/progression/mastery';
 import type { DayKey } from '../core/progression/streak';
@@ -103,6 +105,95 @@ export function rungIndexFor(subdivision: Subdivision, bpm: number): number {
   const index = ladderIndex(subdivision, bpm);
   return index === -1 ? 0 : index;
 }
+
+/**
+ * Composite below which the ladder backs off, taken from the grade table rather
+ * than hard-coded so the two can never drift apart.
+ */
+export const BACK_OFF_COMPOSITE: number =
+  GRADE_THRESHOLDS.find((g) => g.grade === 'C')?.min ?? 72;
+
+/** What the results card offers when an attempt lands under the threshold. */
+export interface TempoBackOff {
+  /** The same drill, one rung down the ladder. */
+  readonly instance: DrillInstance;
+  /** Coaching line naming the concrete tempo being suggested. */
+  readonly message: string;
+  /** Short label for the button that takes the offer. */
+  readonly actionLabel: string;
+}
+
+/**
+ * The parts of a `DrillResult` the back-off decision reads.
+ *
+ * Structural rather than the whole result so tests can state a case in three
+ * lines, and so this module never depends on scoring internals. `DrillResult`
+ * satisfies it.
+ */
+export interface BackOffInput {
+  readonly composite: number;
+  readonly hits?: readonly { readonly isCrossing: boolean; readonly deltaMs: number | null }[];
+}
+
+/**
+ * The easier instance to offer after a weak attempt, or `null` if there is none.
+ *
+ * The play-along guidance is explicit: if you are not playing accurately, back
+ * up and review the slower tempos. Below a C the player is drilling in mistakes,
+ * so the card offers the next rung down in one action rather than leaving them
+ * on a tempo they cannot hold — the autopilot trap the curriculum warns about.
+ *
+ * Pure and total. Returns `null` at the bottom of the ladder, at or above the
+ * threshold, and for an off-ladder tempo, where "the next rung down" is not
+ * defined.
+ */
+export function suggestTempoBackOff(
+  instance: DrillInstance,
+  result: BackOffInput
+): TempoBackOff | null {
+  if (result.composite >= BACK_OFF_COMPOSITE) return null;
+
+  const easier = previousRung(instance.subdivision, instance.bpm);
+  if (easier === null) return null;
+
+  const tempo = `${easier.bpm} bpm`;
+  const paceNote =
+    easier.subdivision === instance.subdivision ? tempo : `${easier.subdivision} notes at ${tempo}`;
+
+  // Crossings are prescribed, so the drill always knows where they are. What is
+  // read here is *timing at those notes*, never which finger played them.
+  const message = crossingsAreShaky(result)
+    ? `Back up to ${paceNote} and nail the crossing.`
+    : `Back up to ${paceNote} and let every note land clean.`;
+
+  return {
+    instance: makeInstance({
+      tonic: instance.tonic,
+      hand: instance.hand,
+      bpm: easier.bpm,
+      subdivision: easier.subdivision,
+      octaves: instance.octaves,
+      drillId: instance.drillId,
+    }),
+    message,
+    actionLabel: `Drop to ${easier.bpm} bpm`,
+  };
+}
+
+/** True when the notes at prescribed crossings were the loose ones. */
+function crossingsAreShaky(result: BackOffInput): boolean {
+  const crossings = result.hits?.filter((h) => h.isCrossing) ?? [];
+  if (crossings.length === 0) return false;
+
+  if (crossings.some((h) => h.deltaMs === null)) return true;
+
+  const spread =
+    crossings.reduce((sum, h) => sum + Math.abs(h.deltaMs ?? 0), 0) / crossings.length;
+  return spread > CROSSING_SLACK_MS;
+}
+
+/** Beyond this mean deviation at a crossing, the crossing is worth naming. */
+const CROSSING_SLACK_MS = 35;
 
 /**
  * A deterministic pseudo-random source seeded from a string.

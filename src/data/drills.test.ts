@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cellId, emptyCell, type MasteryCell } from '../core/progression/mastery';
 import { TEMPO_LADDER } from '../core/exercise/timeline';
 import {
+  BACK_OFF_COMPOSITE,
   SCALE_RUNNER_ID,
   STARTER_KEYS,
   allCells,
@@ -13,6 +14,7 @@ import {
   seedCells,
   seededRandom,
   selectQuests,
+  suggestTempoBackOff,
   suggestedBpm,
 } from './drills';
 
@@ -113,6 +115,114 @@ describe('makeInstance', () => {
     expect(
       makeInstance({ tonic: 0, hand: 'right', bpm: 80, subdivision: 'quarter' }).octaves
     ).toBe(1);
+  });
+});
+
+describe('suggestTempoBackOff', () => {
+  const instance = makeInstance({ tonic: 0, hand: 'right', bpm: 90, subdivision: 'quarter' });
+
+  it('offers the next rung down after a pass below C', () => {
+    const offer = suggestTempoBackOff(instance, { composite: 61 });
+    expect(offer).not.toBeNull();
+    expect(offer?.instance.bpm).toBe(80);
+    expect(offer?.instance.subdivision).toBe('quarter');
+  });
+
+  it('keeps the rest of the drill identical', () => {
+    const three = makeInstance({
+      tonic: 5,
+      hand: 'left',
+      bpm: 100,
+      subdivision: 'eighth',
+      octaves: 3,
+    });
+    const offer = suggestTempoBackOff(three, { composite: 40 });
+    expect(offer?.instance.tonic).toBe(5);
+    expect(offer?.instance.hand).toBe('left');
+    expect(offer?.instance.octaves).toBe(3);
+    expect(offer?.instance.drillId).toBe(three.drillId);
+    expect(offer?.instance.cellId).toBe(three.cellId);
+  });
+
+  it('steps back a subdivision at the bottom tempo of a rung group', () => {
+    // The ladder is subdivisions crossed with tempos, so 60 bpm eighths back
+    // off to 120 bpm quarters, not to a slower eighth.
+    const slowest = makeInstance({ tonic: 0, hand: 'right', bpm: 60, subdivision: 'eighth' });
+    const offer = suggestTempoBackOff(slowest, { composite: 50 });
+    expect(offer?.instance.subdivision).toBe('quarter');
+    expect(offer?.instance.bpm).toBe(120);
+    expect(offer?.message).toContain('quarter notes at 120 bpm');
+  });
+
+  it('offers nothing at exactly the C threshold', () => {
+    expect(BACK_OFF_COMPOSITE).toBe(72);
+    expect(suggestTempoBackOff(instance, { composite: 72 })).toBeNull();
+  });
+
+  it('offers nothing for a grade well above the threshold', () => {
+    expect(suggestTempoBackOff(instance, { composite: 95 })).toBeNull();
+  });
+
+  it('offers nothing at the bottom of the ladder', () => {
+    // 60 bpm whole notes is the easiest rung there is; there is nowhere to go.
+    const bottom = makeInstance({ tonic: 0, hand: 'right', bpm: 60, subdivision: 'whole' });
+    expect(suggestTempoBackOff(bottom, { composite: 12 })).toBeNull();
+  });
+
+  it('offers nothing for an off-ladder tempo', () => {
+    const odd = makeInstance({ tonic: 0, hand: 'right', bpm: 83, subdivision: 'quarter' });
+    expect(suggestTempoBackOff(odd, { composite: 30 })).toBeNull();
+  });
+
+  it('names the crossing when the crossing notes were the loose ones', () => {
+    const offer = suggestTempoBackOff(instance, {
+      composite: 55,
+      hits: [
+        { isCrossing: false, deltaMs: 5 },
+        { isCrossing: true, deltaMs: -90 },
+        { isCrossing: true, deltaMs: -70 },
+      ],
+    });
+    expect(offer?.message).toBe('Back up to 80 bpm and nail the crossing.');
+  });
+
+  it('names the crossing when a crossing note was missed entirely', () => {
+    const offer = suggestTempoBackOff(instance, {
+      composite: 55,
+      hits: [{ isCrossing: true, deltaMs: null }],
+    });
+    expect(offer?.message).toContain('crossing');
+  });
+
+  it('stays generic when the crossings were solid', () => {
+    const offer = suggestTempoBackOff(instance, {
+      composite: 55,
+      hits: [
+        { isCrossing: true, deltaMs: 4 },
+        { isCrossing: false, deltaMs: 150 },
+      ],
+    });
+    expect(offer?.message).toBe('Back up to 80 bpm and let every note land clean.');
+  });
+
+  it('names the concrete tempo in both the message and the action', () => {
+    const offer = suggestTempoBackOff(instance, { composite: 20 });
+    expect(offer?.message).toContain('80 bpm');
+    expect(offer?.actionLabel).toContain('80 bpm');
+  });
+
+  it('never shames, whatever the result', () => {
+    const cases = [
+      { composite: 5 },
+      { composite: 55, hits: [{ isCrossing: true, deltaMs: -120 }] },
+      { composite: 71.9 },
+    ];
+    for (const result of cases) {
+      const message = suggestTempoBackOff(instance, result)?.message.toLowerCase() ?? '';
+      for (const banned of ['wrong', 'fail', 'bad', 'poor']) {
+        expect(message).not.toContain(banned);
+      }
+    }
   });
 });
 

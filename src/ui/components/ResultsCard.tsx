@@ -17,6 +17,7 @@ import { motion } from 'framer-motion';
 import type { DrillResult, TimingGrade } from '../../core/scoring/scoring';
 import { TIMING_WINDOWS } from '../../core/scoring/scoring';
 import type { XpBreakdown } from '../../core/progression/xp';
+import type { DrillInstance, TempoBackOff } from '../../data/drills';
 import type { DrillOutcome } from '../../game/useDrillSession';
 
 export interface ResultsCardProps {
@@ -24,6 +25,14 @@ export interface ResultsCardProps {
   readonly bpm: number;
   readonly onRetry: () => void;
   readonly onExit: () => void;
+  /**
+   * Suggested easier instance after a weak pass, from `suggestTempoBackOff`.
+   * Optional: the card is fully functional without it, and renders no offer
+   * unless both this and `onBackOff` are supplied.
+   */
+  readonly backOff?: TempoBackOff | null;
+  /** Takes the offer, starting the drill again one rung down the ladder. */
+  readonly onBackOff?: (instance: DrillInstance) => void;
 }
 
 const GRADE_ORDER: readonly TimingGrade[] = ['perfect', 'great', 'good', 'miss'];
@@ -40,8 +49,13 @@ export function ResultsCard({
   bpm,
   onRetry,
   onExit,
+  backOff = null,
+  onBackOff,
 }: ResultsCardProps): React.JSX.Element {
   const { result, xp } = outcome;
+
+  // Inert unless the screen both computed an offer and can act on it.
+  const offer = backOff !== null && onBackOff !== undefined ? backOff : null;
 
   return (
     <motion.div
@@ -78,6 +92,32 @@ export function ResultsCard({
       {/* The coaching line sits directly under the grade: it is the most
           actionable thing on the card. */}
       <p className="coaching">{outcome.coaching}</p>
+
+      {/* The back-off offer sits with the coaching line and is styled from
+          existing primitives, so it reads as part of the same advice. */}
+      {offer !== null && (
+        <motion.section
+          className="coaching back-off-offer"
+          aria-label="Tempo back-off"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.25, duration: 0.25 }}
+        >
+          <div className="back-off-message">{offer.message}</div>
+          <div className="results-note dim">{offer.instance.label}</div>
+          <div className="button-row">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                onBackOff?.(offer.instance);
+              }}
+            >
+              {offer.actionLabel}
+            </button>
+          </div>
+        </motion.section>
+      )}
 
       <div className="results-grid">
         <section className="results-section">
