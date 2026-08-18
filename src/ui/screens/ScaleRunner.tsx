@@ -31,11 +31,26 @@ import { MidiControls } from '../components/MidiPanel';
 
 export interface ScaleRunnerProps {
   readonly instance: DrillInstance;
+  /**
+   * True when this run is the day's Daily Challenge, so completing it advances
+   * the streak and a clean first attempt pays the bonus.
+   *
+   * Passed explicitly rather than derived from the instance: the daily is an
+   * ordinary drill instance, and the identical key/hand/tempo can also be
+   * reached from a quest, the skill tree or the mastery grid. Defaulted to
+   * `false` so any caller that has no notion of the daily — a future practice
+   * mode, a test — cannot accidentally award streak credit.
+   */
+  readonly isDaily?: boolean;
   readonly onExit: () => void;
 }
 
-export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.Element {
-  const session = useDrillSession(instance);
+export function ScaleRunner({
+  instance,
+  isDaily = false,
+  onExit,
+}: ScaleRunnerProps): React.JSX.Element {
+  const session = useDrillSession(instance, { isDaily });
   const services = getServices();
   const soundMode = useProfileStore((s) => s.profile.settings.soundMode);
   const [showKeyboardHints, setShowKeyboardHints] = useState(true);
@@ -142,6 +157,13 @@ export function ScaleRunner({ instance, onExit }: ScaleRunnerProps): React.JSX.E
         </div>
 
         <div className="drill-header-right">
+          {/* States plainly that this run counts, and never threatens: the
+              streak is what is being built here, not what is at risk. It is
+              also the only place the player can see that the drill they entered
+              from the Daily Challenge card is still the daily. */}
+          {isDaily && (
+            <span className="card-tag tag-urgent">Daily Challenge · builds your streak</span>
+          )}
           <MidiControls />
           {session.phase === 'playing' && (
             <button type="button" onClick={session.pause}>

@@ -18,7 +18,14 @@ import {
   type Profile,
   type ProfileSettings,
 } from '../core/profile/profile';
-import { applyDecay, toDayKey, type StreakUpdate } from '../core/progression/streak';
+import {
+  applyDecay,
+  daysBetween,
+  toDayKey,
+  type DayKey,
+  type StreakState,
+  type StreakUpdate,
+} from '../core/progression/streak';
 import type { MasteryCell } from '../core/progression/mastery';
 
 /** Today's day key in the player's local timezone. */
@@ -89,9 +96,10 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     }
 
     const result = migrateProfile(raw, now);
-    const decay = applyDecay(result.profile.streak, todayKey());
+    const today = todayKey();
+    const decay = applyDecay(result.profile.streak, today);
 
-    const profile: Profile = { ...result.profile, streak: decay.state };
+    const profile: Profile = { ...result.profile, streak: settleDecay(decay.state, today) };
 
     set({
       profile,
@@ -150,6 +158,38 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     set({ loadNotice: null });
   },
 }));
+
+/**
+ * Marks decay as already charged, by moving the anchor day forward.
+ *
+ * Decay is computed from the gap between `lastCompletedDay` and today, which
+ * makes `applyDecay` idempotent *only while the reduced streak is not persisted*.
+ * The store does persist it — that is the point of applying decay at load — so
+ * the stored profile would otherwise carry a streak that has already paid for
+ * those missed days next to a `lastCompletedDay` that still implies they are
+ * owed. `completeDailyChallenge` decays again before advancing, so the player
+ * would be charged twice for the same absence: a 20-day streak four days idle
+ * would read 11 on the home screen and then drop to 3 the moment they finished
+ * the challenge that was supposed to save it.
+ *
+ * Moving the anchor to yesterday says exactly what is now true: the loss has been
+ * taken, and today is still there to be claimed. `daysUntilDecay` reads 1 rather
+ * than 0, which is the honest warning — play today and nothing further is lost.
+ *
+ * Only applied when decay actually happened, so an untouched streak keeps its
+ * real completion date.
+ */
+function settleDecay(state: StreakState, today: DayKey): StreakState {
+  if (state.lastCompletedDay === null) return state;
+  if (daysBetween(state.lastCompletedDay, today) <= 1) return state;
+  return { ...state, lastCompletedDay: previousDay(today) };
+}
+
+/** The day before a day key. */
+function previousDay(day: DayKey): DayKey {
+  const [year = '1970', month = '01', date = '01'] = day.split('-');
+  return toDayKey(Date.UTC(Number(year), Number(month) - 1, Number(date)) - 86_400_000);
+}
 
 function scheduleSave(get: () => ProfileState): void {
   if (saveTimer !== null) clearTimeout(saveTimer);
