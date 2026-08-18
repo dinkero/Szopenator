@@ -44,8 +44,19 @@ const HANDS: readonly Hand[] = ['right', 'left'];
 /**
  * Skill columns.
  *
- * Only Scale Runner is built. The rest are declared here so the grid shows the
- * shape of the full curriculum, each flagged so the UI can render it honestly.
+ * Scale Runner is the only *certifying* drill, so it is the only column with real
+ * cells. The rest are declared here so the grid shows the shape of the full
+ * curriculum, each flagged `built: false` so the UI renders it as coming later
+ * rather than as a dead button. Those flags stay honest by construction: a drill
+ * gets a column only once it can fill one.
+ *
+ * The chunk drill is deliberately *absent* rather than present with `built: true`.
+ * It is built and playable, but it awards no stars and has no cells of its own —
+ * chunk work is attributed to the parent scale's cell, because it is practice
+ * *for* that scale rather than a separate skill to collect. Giving it a column
+ * would imply 24 cells that can never fill, which is exactly the kind of quiet
+ * lie the `built` flag exists to prevent. It is reached from the skill tree,
+ * where it belongs.
  */
 interface SkillColumn {
   readonly drillId: string;

@@ -344,6 +344,117 @@ describe('App', () => {
     expect(text).not.toMatch(/lose your streak|streak will (be )?(lost|reset)|don't fail/i);
   });
 
+  it('walks a player from the skill tree into the chunk drill', async () => {
+    /*
+     * The bar for "playable" is a player reaching it, not a unit test calling it.
+     * The chunk modules were complete and tested but imported by nothing outside
+     * their own tests, so this walks the real route: home → skill tree → the
+     * chunk node → a drill screen showing the crossing rather than a scale.
+     */
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Skill tree').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Chunk drills')).toBeDefined();
+    });
+
+    const node = screen.getByText('Chunk drills').closest('.tree-node');
+    const start = node?.querySelector<HTMLButtonElement>('.tree-start');
+    if (start === null || start === undefined) {
+      throw new Error('the chunk node has no start button, so it is not reachable');
+    }
+
+    await act(async () => {
+      start.click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Ready?')).toBeDefined();
+    });
+
+    // The drill screen reports the crossing, not an octave count, which is the
+    // visible proof the chunk plan survived the whole route.
+    expect(screen.getByText(/Thumb under on degree|Finger over on degree/)).toBeDefined();
+    // And it says up front that this one is practice.
+    expect(screen.getByText(/no star at stake/)).toBeDefined();
+  });
+
+  it('never offers a ghost on the chunk drill', async () => {
+    // Ghosts load from the cell's personal best, which a chunk never writes — so
+    // a ghost panel here would replay the parent scale over a five-note loop.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Skill tree').click();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Chunk drills')).toBeDefined();
+    });
+
+    const start = screen
+      .getByText('Chunk drills')
+      .closest('.tree-node')
+      ?.querySelector<HTMLButtonElement>('.tree-start');
+
+    await act(async () => {
+      start?.click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Ready?')).toBeDefined();
+    });
+    expect(screen.queryByText('Your ghost')).toBeNull();
+  });
+
+  it('never claims the chunk drill can see which finger crossed', async () => {
+    // The chunk drill is the one screen whose entire subject is a thumb-under, so
+    // it is the likeliest place to overclaim. MIDI carries pitch and velocity.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Skill tree').click();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Chunk drills')).toBeDefined();
+    });
+
+    const start = screen
+      .getByText('Chunk drills')
+      .closest('.tree-node')
+      ?.querySelector<HTMLButtonElement>('.tree-start');
+
+    await act(async () => {
+      start?.click();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Ready?')).toBeDefined();
+    });
+
+    const text = document.body.textContent;
+    expect(text).not.toMatch(/finger(ing)? (you|used|detected)/i);
+    expect(text).not.toMatch(/we (saw|detected)/i);
+    // And the copy still coaches rather than shames.
+    expect(text).not.toMatch(/\bwrong\b|you failed/i);
+  });
+
   it('never renders staff-notation language anywhere on the home screen', async () => {
     // No staff notation in v1, on any screen, in any tooltip.
     render(<App />);

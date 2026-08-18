@@ -13,6 +13,12 @@
 import { circleOfFifths, keyContext, keyName } from '../core/theory/scale';
 import { pitchClassOf, type PitchClass } from '../core/theory/pitch';
 import type { Hand } from '../core/fingering/fingering';
+import type { ChunkSegment } from '../core/fingering/chunks';
+// This module depends on `chunkDrills`, never the reverse: `chunkDrills` imports
+// only from `core/`, so the dependency stays one-directional and there is no
+// cycle. Adapting chunks *into* `DrillInstance` here rather than teaching
+// `chunkDrills` about the catalogue is what keeps that true.
+import { CHUNK_DRILL, CHUNK_DRILL_ID, type ChunkDrillInstance } from './chunkDrills';
 import {
   SUBDIVISION_ORDER,
   TEMPO_LADDER,
@@ -32,6 +38,18 @@ export interface DrillDefinition {
   readonly id: string;
   readonly name: string;
   readonly summary: string;
+  /**
+   * Whether a pass of this drill can certify a mastery star.
+   *
+   * Not every playable drill is a *test*. A chunk drill is five or six notes
+   * looped at a deliberately slow tempo, so it grades S almost by construction —
+   * and because chunk work is attributed to the scale it serves, letting it
+   * certify would hand the whole scale a bronze star, a `bestBpm` and a personal
+   * best it never earned. Practice and certification are different claims, and
+   * this flag is where the difference is stated once rather than re-derived at
+   * each call site.
+   */
+  readonly certifiesMastery: boolean;
 }
 
 export const DRILLS: readonly DrillDefinition[] = [
@@ -39,8 +57,50 @@ export const DRILLS: readonly DrillDefinition[] = [
     id: SCALE_RUNNER_ID,
     name: 'Scale Runner',
     summary: 'Play the scale with the falling notes. Even touch, steady pulse.',
+    certifiesMastery: true,
+  },
+  {
+    id: CHUNK_DRILL_ID,
+    name: CHUNK_DRILL.name,
+    summary: CHUNK_DRILL.summary,
+    // Practice, not a test. See `certifiesMastery` above.
+    certifiesMastery: false,
   },
 ];
+
+/** Looks a drill definition up by id. */
+export function findDrill(drillId: string): DrillDefinition | undefined {
+  return DRILLS.find((drill) => drill.id === drillId);
+}
+
+/**
+ * Whether a pass of this drill may write a mastery star or a personal best.
+ *
+ * Defaults to `false` for an unknown id: a drill this module has never heard of
+ * has not been reviewed for whether it certifies anything, and silently awarding
+ * stars is the worse failure.
+ */
+export function certifiesMastery(drillId: string): boolean {
+  return findDrill(drillId)?.certifiesMastery ?? false;
+}
+
+/**
+ * What a chunk instance adds to a `DrillInstance`.
+ *
+ * Carried on the instance rather than kept in a parallel lookup so that the
+ * single object the screen state already owns fully determines the timeline. The
+ * alternative — a chunk registry keyed by cell id — would let the instance and
+ * its notes drift apart, and the instance is what `useDrillSession` is keyed to.
+ */
+export interface ChunkPlan {
+  /** The notes around one crossing, with their prescribed fingers. */
+  readonly segment: ChunkSegment;
+  readonly repeats: number;
+  /** 1-based scale degree the crossing lands on. */
+  readonly degree: number;
+  /** Coaching line for the move. Describes it; never claims to have seen it. */
+  readonly coaching: string;
+}
 
 /** A fully specified drill instance the player can start. */
 export interface DrillInstance {
@@ -50,10 +110,26 @@ export interface DrillInstance {
   readonly bpm: number;
   readonly subdivision: Subdivision;
   readonly octaves: number;
-  /** Mastery cell this instance fills. */
+  /**
+   * Mastery cell this instance is attributed to.
+   *
+   * "Attributed to", not "fills": a chunk instance points at the scale it is
+   * practice *for*, and `certifiesMastery` decides whether an attempt may write a
+   * star there. Chunks deliberately share the parent scale's cell rather than
+   * getting their own, so the grid is not inflated with per-crossing entries.
+   */
   readonly cellId: string;
   /** Display label, e.g. `C major · right hand · 80 bpm`. */
   readonly label: string;
+  /**
+   * Present only on a chunk instance, and the thing that makes it one.
+   *
+   * `useDrillSession` builds a looped chunk timeline when this is set and a scale
+   * timeline otherwise. Absent — not `undefined` — on an ordinary scale run, so
+   * `exactOptionalPropertyTypes` keeps "not a chunk" distinguishable from "a
+   * chunk whose plan went missing".
+   */
+  readonly chunk?: ChunkPlan;
 }
 
 /** Keys the curriculum starts with: C, G and F, per the fingering-first plan. */
@@ -92,6 +168,41 @@ export function makeInstance(options: {
     octaves: options.octaves ?? 1,
     cellId: cellId(drillId, tonic, options.hand),
     label: describeInstance(tonic, options.hand, options.bpm, options.subdivision),
+  };
+}
+
+/**
+ * Turns a chunk drill into an ordinary `DrillInstance`.
+ *
+ * This is the whole of what made the chunk modules unreachable: they were
+ * complete, tested and shaped correctly, but spoke `ChunkDrillInstance` while
+ * every screen, `App`'s screen state and `useDrillSession` speak `DrillInstance`.
+ * Adapting at the boundary keeps one drill screen and one session hook rather
+ * than a second, near-identical pipeline — the chunk timeline is already a plain
+ * `NoteTimeline`, so nothing downstream needs to change.
+ *
+ * The label and the cell id are taken from the chunk instance unchanged, so the
+ * crossing is named on screen and the practice is still credited to the scale it
+ * serves.
+ */
+export function instanceFromChunk(chunk: ChunkDrillInstance): DrillInstance {
+  return {
+    drillId: chunk.drillId,
+    tonic: chunk.tonic,
+    hand: chunk.hand,
+    bpm: chunk.bpm,
+    subdivision: chunk.subdivision,
+    // A chunk is a handful of notes carved out of one octave, whatever range it
+    // was cut from. Matches `chunkSpec`'s own reasoning in `chunkTimeline`.
+    octaves: 1,
+    cellId: chunk.cellId,
+    label: chunk.label,
+    chunk: {
+      segment: chunk.segment,
+      repeats: chunk.repeats,
+      degree: chunk.degree,
+      coaching: chunk.coaching,
+    },
   };
 }
 

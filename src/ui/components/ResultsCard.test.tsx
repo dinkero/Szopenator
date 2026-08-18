@@ -65,6 +65,8 @@ function makeOutcome(quality: 'clean' | 'weak'): DrillOutcome {
     // brought into the attempt.
     streakAdvanced: false,
     streakDays: 1,
+    // A Scale Runner attempt, which is the certifying kind.
+    certifiesMastery: true,
   };
 }
 

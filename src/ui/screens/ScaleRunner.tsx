@@ -171,6 +171,11 @@ export function ScaleRunner({
   const key = keyContext(instance.tonic, 'major');
   const isRunning = session.phase === 'playing' || session.phase === 'countOff';
 
+  // Set only on a chunk drill, and the one thing that makes this screen render as
+  // one. Everything else — the lane, the HUD, the scorer — is identical, because
+  // a chunk timeline is an ordinary `NoteTimeline`.
+  const { chunk } = instance;
+
   // A ghost sounding under a live attempt would be indistinguishable from the
   // metronome and would make the player's own timing impossible to hear. The
   // ghost *blocks* stay visible; only the audio stops.
@@ -208,9 +213,18 @@ export function ScaleRunner({
    *
    * Held as `null` while there is no outcome so the card's own both-props gate
    * keeps the offer inert rather than rendering a button with nothing behind it.
+   *
+   * Withheld for a chunk drill. A chunk is already pitched two rungs below the
+   * player's best scale tempo *because* that is where a crossing can be fixed, so
+   * offering to slow it further is advice the drill has already taken — and the
+   * back-off's own coaching line tells the player to nail the crossing, which is
+   * precisely what they are doing.
    */
   const backOff = useMemo(
-    () => (outcome === null ? null : suggestTempoBackOff(instance, outcome.result)),
+    () =>
+      outcome === null || instance.chunk !== undefined
+        ? null
+        : suggestTempoBackOff(instance, outcome.result),
     [outcome, instance]
   );
 
@@ -259,13 +273,25 @@ export function ScaleRunner({
           <h1>
             {keyName(key)} major · {instance.hand === 'right' ? 'Right hand' : 'Left hand'}
           </h1>
-          <div className="dim">
-            {instance.subdivision} notes · {instance.bpm} bpm · {instance.octaves} octave
-            {instance.octaves > 1 ? 's' : ''}
-          </div>
+          {/* A chunk is not an octave of anything, so it reports what it actually
+              is: the crossing, the move, and how many times round. */}
+          {chunk === undefined ? (
+            <div className="dim">
+              {instance.subdivision} notes · {instance.bpm} bpm · {instance.octaves} octave
+              {instance.octaves > 1 ? 's' : ''}
+            </div>
+          ) : (
+            <div className="dim">
+              {chunk.segment.kind === 'thumbUnder' ? 'Thumb under' : 'Finger over'} on degree{' '}
+              {chunk.degree} · {instance.bpm} bpm · {chunk.repeats} times round
+            </div>
+          )}
         </div>
 
         <div className="drill-header-right">
+          {/* Says plainly that this one is practice. The results card repeats it,
+              but the player deserves to know before they play, not after. */}
+          {chunk !== undefined && <span className="card-tag">Practice · no star at stake</span>}
           {/* States plainly that this run counts, and never threatens: the
               streak is what is being built here, not what is at risk. It is
               also the only place the player can see that the drill they entered
@@ -287,7 +313,13 @@ export function ScaleRunner({
           <ComboCounter combo={session.live.combo} maxCombo={session.live.maxCombo} />
           <StemIndicator combo={session.live.combo} />
           <LiveStats live={session.live} totalNotes={session.timeline.notes.length} />
-          <GhostControls ghost={ghost} drillBpm={instance.bpm} disabled={isRunning} />
+          {/* No ghost panel on a chunk drill. Ghosts are loaded from the cell's
+              personal-best record, and a chunk never writes one — so the ghost
+              here would be the *parent scale's* best replayed over a five-note
+              loop. A ghost of the wrong performance is worse than no ghost. */}
+          {chunk === undefined && (
+            <GhostControls ghost={ghost} drillBpm={instance.bpm} disabled={isRunning} />
+          )}
         </aside>
 
         <div className="lane-column">
@@ -319,10 +351,25 @@ export function ScaleRunner({
                   className="start-prompt"
                 >
                   <h2>Ready?</h2>
-                  <p className="dim">
-                    One bar of count-off, then play the scale up and back down. Finger numbers
-                    ride on each note.
-                  </p>
+                  {chunk === undefined ? (
+                    <p className="dim">
+                      One bar of count-off, then play the scale up and back down. Finger numbers
+                      ride on each note.
+                    </p>
+                  ) : (
+                    <>
+                      {/* Describes the prescribed move. Never claims the app can
+                          see which finger made it — MIDI carries pitch and
+                          velocity, and nothing else. */}
+                      <p className="dim">{chunk.coaching}</p>
+                      <p className="dim">
+                        One bar of count-off, then this short run {chunk.repeats} times without
+                        stopping. The pulse carries straight through the turnaround, so a hesitation
+                        before starting again shows up in your evenness — that hesitation is the
+                        thing being trained out.
+                      </p>
+                    </>
+                  )}
                   <button
                     type="button"
                     className="primary"

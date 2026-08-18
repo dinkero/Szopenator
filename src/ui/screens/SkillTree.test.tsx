@@ -17,7 +17,8 @@ import { SkillTreeScreen } from './SkillTree';
 import { useProfileStore } from '../../game/profileStore';
 import { createProfile, type Profile } from '../../core/profile/profile';
 import { cellId, type MasteryCell, type MasteryTier } from '../../core/progression/mastery';
-import { SCALE_RUNNER_ID, STARTER_KEYS } from '../../data/drills';
+import { SCALE_RUNNER_ID, STARTER_KEYS, type DrillInstance } from '../../data/drills';
+import { CHUNK_DRILL_ID } from '../../data/chunkDrills';
 import { SKILL_TREE } from '../../data/skillTree';
 
 const NOW = '2026-01-15T10:00:00.000Z';
@@ -232,6 +233,87 @@ describe('SkillTree persistence', () => {
     renderTree();
 
     expect(useProfileStore.getState().profile.unlockedNodeIds).toContain('scales.goldStandard');
+  });
+});
+
+/**
+ * The rendered card for a node, by its display name.
+ *
+ * Throws rather than returning null: every one of these tests is meaningless if
+ * the node is absent, and "no start button" must fail as a missing node rather
+ * than as a silently skipped assertion.
+ */
+function nodeCard(name: string): HTMLElement {
+  const card = [...document.querySelectorAll('.tree-node')].find((element) =>
+    element.textContent.includes(name)
+  );
+  if (!(card instanceof HTMLElement)) throw new Error(`no "${name}" node is rendered`);
+  return card;
+}
+
+/** Clicks a node's start button, failing loudly when it has none. */
+function startNode(name: string): void {
+  const card = nodeCard(name);
+  const button = card.querySelector<HTMLButtonElement>('.tree-start');
+  if (button === null) throw new Error(`the "${name}" node has no start button`);
+  button.click();
+}
+
+describe('SkillTree chunk drill', () => {
+  /*
+   * The chunk drill was ~1900 lines of complete, tested code that nothing in
+   * `src/ui` or `src/game` imported, behind a node marked `comingLater` that
+   * rendered as a non-interactive tag. These tests assert it is genuinely
+   * reachable — a node that starts a drill, and a drill that is actually the
+   * chunk rather than the scale.
+   */
+  it('offers the chunk node as playable rather than coming later', () => {
+    renderTree();
+    const node = nodeCard('Chunk drills');
+    expect(node.classList.contains('tree-node-later')).toBe(false);
+    expect(node.querySelector('.tree-start')).not.toBeNull();
+  });
+
+  it('starts a chunk instance, not the parent scale', () => {
+    const { onStartDrill } = renderTree();
+    startNode('Chunk drills');
+
+    expect(onStartDrill).toHaveBeenCalledTimes(1);
+    const instance = onStartDrill.mock.calls[0]?.[0] as DrillInstance;
+    expect(instance.drillId).toBe(CHUNK_DRILL_ID);
+    // The chunk plan is what makes `useDrillSession` build a looped timeline.
+    expect(instance.chunk).toBeDefined();
+    expect(instance.chunk?.segment.notes.length).toBeGreaterThan(1);
+  });
+
+  it('credits the chunk to the parent scale cell', () => {
+    // Chunk work is practice *for* the scale, so it must not create a cell of its
+    // own. Whether it may *certify* that cell is decided by `certifiesMastery`.
+    const { onStartDrill } = renderTree();
+    startNode('Chunk drills');
+
+    const instance = onStartDrill.mock.calls[0]?.[0] as DrillInstance;
+    expect(instance.cellId).toContain(SCALE_RUNNER_ID);
+    expect(instance.cellId).not.toContain(CHUNK_DRILL_ID);
+  });
+
+  it('pitches the chunk at or below the bottom of the ladder for a new player', () => {
+    // Isolating a crossing happens *below* the tempo at which it falls apart;
+    // drilling it at the breaking tempo just rehearses the break.
+    const { onStartDrill } = renderTree();
+    startNode('Chunk drills');
+
+    const instance = onStartDrill.mock.calls[0]?.[0] as DrillInstance;
+    expect(instance.bpm).toBe(60);
+  });
+
+  it('is reachable without first earning silver stars in six keys', () => {
+    // It moved off `scales.upTempo` deliberately: gating the remedy for shaky
+    // crossings behind up-to-tempo scales put it out of reach of the player it
+    // helps most.
+    renderTree();
+    // A brand-new profile, so nothing has been earned at all.
+    expect(nodeCard('Chunk drills').classList.contains('tree-node-locked')).toBe(false);
   });
 });
 

@@ -155,7 +155,20 @@ export function ResultsCard({
         </section>
       </div>
 
-      <PersonalBestComparison outcome={outcome} />
+      {outcome.certifiesMastery ? (
+        <PersonalBestComparison outcome={outcome} />
+      ) : (
+        /* Practice-only drills — the chunk drill — cannot set a star or a
+           personal best, and the card says so rather than showing a comparison
+           against a record this pass was never eligible for. Framed as what the
+           practice is for, not as a withheld reward. */
+        <div className="pb-comparison">
+          <span className="dim">
+            Practice run — it counts as time at the keyboard, and leaves your scale&apos;s star and
+            best run to the full scale.
+          </span>
+        </div>
+      )}
       <XpBreakdownPanel xp={xp} leveledUp={outcome.leveledUp} newLevel={outcome.newLevel} />
 
       {outcome.archivedFile !== null && (

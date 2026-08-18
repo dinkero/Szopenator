@@ -56,8 +56,9 @@ import {
   withRecord,
 } from '../core/profile/profile';
 import { comboIntensity } from '../audio/stems';
+import { buildChunkTimeline } from '../core/exercise/chunkTimeline';
 import type { DrillInstance } from '../data/drills';
-import { dailyChallenge, rungIndexFor } from '../data/drills';
+import { certifiesMastery, dailyChallenge, rungIndexFor } from '../data/drills';
 import { getServices } from './services';
 import { computeAttemptAnchor, drillBeatCount } from './timing';
 import { flushProfileSave, todayKey, useProfileStore } from './profileStore';
@@ -79,6 +80,16 @@ export interface DrillOutcome {
   readonly streakAdvanced: boolean;
   /** Streak length after this attempt, so the card can show what was earned. */
   readonly streakDays: number;
+  /**
+   * Whether this drill could award a mastery star and a personal best.
+   *
+   * False for practice-only drills such as the chunk drill. Surfaced on the
+   * outcome so the results card can say plainly that the pass was practice
+   * rather than silently showing a star section that was never in play — a card
+   * that looks identical whether or not the score counted is the kind of quiet
+   * dishonesty the mastery grid's `built: false` flags exist to avoid.
+   */
+  readonly certifiesMastery: boolean;
 }
 
 export interface DrillSession {
@@ -368,8 +379,32 @@ export function useDrillSession(
     // must not be applied around it.
     const streakUpdate = isDaily ? completeDailyChallenge(profile.streak, day) : null;
 
+    /*
+     * Certification: whether this pass may write a star or a personal best.
+     *
+     * XP, the streak, the practice day, the attempt log and the MIDI archive are
+     * unconditional — the player did the work and the history should show it.
+     * What is gated is the two *claims about ability*: the mastery star and the
+     * personal-best record.
+     *
+     * A chunk drill is the reason this distinction has to exist. It is five or
+     * six notes looped at a deliberately slow tempo, so it grades S almost by
+     * construction, and it is attributed to the parent scale's cell on purpose
+     * (chunk work is practice *for* the scale, not a separate skill to collect).
+     * Left ungated, one easy chunk pass would hand the whole scale a bronze star
+     * and a `bestBpm`, which the skill tree reads as "this key is certified" —
+     * a lie the player would then be gated on. Worse, `withRecord` would replace
+     * the scale's personal best with a 20-note chunk, and `useGhostReplay` keys
+     * ghosts off exactly that record: the ghost for a 15-note scale would become
+     * a chunk loop. A wrong ghost is worse than no ghost.
+     *
+     * Read from the drill catalogue rather than by testing `instance.chunk`, so
+     * a future practice-only drill declares itself in one place.
+     */
+    const certifies = certifiesMastery(instance.drillId);
+
     const previous = profile.records[instance.cellId] ?? null;
-    const personalBest = isPersonalBest(profile, instance.cellId, result.composite);
+    const personalBest = certifies && isPersonalBest(profile, instance.cellId, result.composite);
 
     const existingCell = profile.cells[instance.cellId] ?? emptyCell(instance.cellId);
     const attemptSummary = {
@@ -378,8 +413,31 @@ export function useDrillSession(
       composite: result.composite,
       evenness: result.evenness.score,
     };
-    const updatedCell = recordAttempt(existingCell, attemptSummary, day);
-    const tierUpgraded = isTierUpgrade(existingCell.tier, tierForAttempt(attemptSummary));
+
+    /*
+     * A non-certifying pass still touches the cell, but only with the facts that
+     * are true of it: it was practised, today, this many times. `recordAttempt`
+     * folds in the tier, the rolling mean and `bestBpm` together, so for a chunk
+     * the attempt count and the practice day are taken and the rest of the cell
+     * is left exactly as it was.
+     *
+     * Keeping the attempt count and the day matters: the SRS scheduler ranks
+     * cells by staleness, so a player who spends a session drilling a crossing
+     * must not be told the next morning that they have neglected that key. What
+     * they must not get is a star they did not earn, or a rolling mean inflated
+     * by a five-note loop.
+     */
+    const recorded = recordAttempt(existingCell, attemptSummary, day);
+    const updatedCell = certifies
+      ? recorded
+      : {
+          ...existingCell,
+          attempts: recorded.attempts,
+          lastPracticedDay: recorded.lastPracticedDay,
+        };
+
+    const tierUpgraded =
+      certifies && isTierUpgrade(existingCell.tier, tierForAttempt(attemptSummary));
 
     const previousLevel = levelForXp(profile.totalXp);
     const newLevel = levelForXp(profile.totalXp + xp.total);
@@ -420,17 +478,21 @@ export function useDrillSession(
         streak: isDaily ? completeDailyChallenge(current.streak, day).state : current.streak,
       };
       next = withPracticeDay(next, day);
-      next = withRecord(next, {
-        cellId: instance.cellId,
-        bpm: instance.bpm,
-        composite: result.composite,
-        grade: result.grade,
-        evenness: result.evenness.score,
-        accuracy: result.accuracy,
-        maxCombo: result.maxCombo,
-        achievedAt: finishedAt,
-        archivedFile: archived?.file ?? null,
-      });
+      // Gated: the personal-best record is also what ghost replay loads, so a
+      // chunk pass writing here would replay a looped fragment over the scale.
+      if (certifies) {
+        next = withRecord(next, {
+          cellId: instance.cellId,
+          bpm: instance.bpm,
+          composite: result.composite,
+          grade: result.grade,
+          evenness: result.evenness.score,
+          accuracy: result.accuracy,
+          maxCombo: result.maxCombo,
+          achievedAt: finishedAt,
+          archivedFile: archived?.file ?? null,
+        });
+      }
       // Every attempt is logged, not just personal bests: the stats charts are
       // about the shape of practice over time, which a best-only record cannot
       // show. The log is capped in `withAttemptLogEntry`.
@@ -466,6 +528,7 @@ export function useDrillSession(
       archivedFile: archived?.file ?? null,
       streakAdvanced: streakUpdate?.advanced ?? false,
       streakDays: streakUpdate?.state.current ?? profile.streak.current,
+      certifiesMastery: certifies,
     });
     changePhase('results');
   }, [services, profile, instance, isDaily, updateProfile, changePhase]);
@@ -653,7 +716,26 @@ export function useDrillSession(
   };
 }
 
+/**
+ * The timeline for an instance: a looped chunk, or a whole scale.
+ *
+ * The two branches produce the *same type*. `buildChunkTimeline` emits a plain
+ * `NoteTimeline` by design, so the lane, the live scorer, `scoreAttempt` and the
+ * recorder are identical either way and nothing downstream can tell which branch
+ * ran. That is what makes a chunk drill a content change rather than a second
+ * pipeline.
+ */
 function buildTimelineFor(instance: DrillInstance, countOffBeats: number): NoteTimeline {
+  const { chunk } = instance;
+  if (chunk !== undefined) {
+    return buildChunkTimeline(chunk.segment, {
+      bpm: instance.bpm,
+      subdivision: instance.subdivision,
+      repeats: chunk.repeats,
+      countOffBeats,
+    }).timeline;
+  }
+
   return buildTimeline(
     scaleExercise({
       // Place the scale in a comfortable register around middle C.

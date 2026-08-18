@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { cellId, emptyCell, type MasteryCell } from '../core/progression/mastery';
 import { TEMPO_LADDER } from '../core/exercise/timeline';
+import type { PitchClass } from '../core/theory/pitch';
+import type { Hand } from '../core/fingering/fingering';
+import { CHUNK_DRILL_ID, chunkInstancesFor } from './chunkDrills';
 import {
   BACK_OFF_COMPOSITE,
+  DRILLS,
   SCALE_RUNNER_ID,
+  certifiesMastery,
+  findDrill,
+  instanceFromChunk,
   STARTER_KEYS,
   allCells,
   dailyChallenge,
@@ -337,5 +344,120 @@ describe('cell ids', () => {
     const cells = allCells();
     expect(cells).toHaveLength(24);
     expect(new Set(cells.map((c) => c.id)).size).toBe(24);
+  });
+});
+
+describe('instanceFromChunk', () => {
+  /*
+   * The adapter that made the chunk modules reachable at all.
+   *
+   * `chunkDrills`, `chunkTimeline` and `fingering/chunks` were complete and
+   * heavily tested but imported by nothing outside their own tests, because they
+   * spoke `ChunkDrillInstance` while every screen, `App`'s screen state and
+   * `useDrillSession` speak `DrillInstance`. Nothing was wrong with them; there
+   * was simply no bridge.
+   */
+  const chunkOf = (tonic: PitchClass, hand: Hand) => {
+    const [chunk] = chunkInstancesFor({ tonic, hand, bpm: 70, subdivision: 'quarter' });
+    if (chunk === undefined) throw new Error('expected a crossing in this range');
+    return chunk;
+  };
+
+  it('produces an instance the ordinary pipeline accepts', () => {
+    const instance = instanceFromChunk(chunkOf(0, 'right'));
+    expect(instance.drillId).toBe(CHUNK_DRILL_ID);
+    expect(instance.tonic).toBe(0);
+    expect(instance.hand).toBe('right');
+    expect(instance.bpm).toBe(70);
+    expect(instance.subdivision).toBe('quarter');
+  });
+
+  it('carries the chunk plan, which is what makes it a chunk', () => {
+    const instance = instanceFromChunk(chunkOf(0, 'right'));
+    expect(instance.chunk).toBeDefined();
+    expect(instance.chunk?.degree).toBe(4);
+    expect(instance.chunk?.repeats).toBeGreaterThan(1);
+    expect(instance.chunk?.segment.notes.length).toBeGreaterThan(1);
+  });
+
+  it('leaves an ordinary scale instance with no chunk plan at all', () => {
+    // Absent rather than undefined, so "not a chunk" stays distinguishable from
+    // "a chunk whose plan went missing" under exactOptionalPropertyTypes.
+    const scale = makeInstance({ tonic: 0, hand: 'right', bpm: 80, subdivision: 'quarter' });
+    expect('chunk' in scale).toBe(false);
+  });
+
+  it('is attributed to the parent scale cell, never a cell of its own', () => {
+    // Chunk work is practice *for* the scale. A cell of its own would inflate the
+    // mastery grid with per-crossing entries the player never chose.
+    const instance = instanceFromChunk(chunkOf(7, 'left'));
+    expect(instance.cellId).toBe(cellId(SCALE_RUNNER_ID, 7, 'left'));
+  });
+
+  it('names the crossing in the label, in letter names', () => {
+    const instance = instanceFromChunk(chunkOf(10, 'right'));
+    expect(instance.label).toContain('Bb major');
+    expect(instance.label).not.toContain('#');
+    expect(instance.label).not.toMatch(/\bH\b/);
+  });
+
+  it('reports one octave whatever range the chunk was cut from', () => {
+    // A chunk spans a handful of notes; claiming the parent run's octave count
+    // would be a number nothing on the screen could justify.
+    const [chunk] = chunkInstancesFor({
+      tonic: 0,
+      hand: 'right',
+      bpm: 70,
+      subdivision: 'quarter',
+      octaves: 2,
+    });
+    expect(instanceFromChunk(chunk!).octaves).toBe(1);
+  });
+});
+
+describe('certifiesMastery', () => {
+  it('lets Scale Runner certify', () => {
+    expect(certifiesMastery(SCALE_RUNNER_ID)).toBe(true);
+  });
+
+  it('does not let the chunk drill certify', () => {
+    /*
+     * A chunk is five or six notes looped at a deliberately slow tempo, so it
+     * grades S almost by construction, and it shares the parent scale's cell. If
+     * it certified, one easy pass would award the whole scale a bronze star and a
+     * `bestBpm` it never earned — and the skill tree would then gate the player on
+     * that fiction.
+     */
+    expect(certifiesMastery(CHUNK_DRILL_ID)).toBe(false);
+  });
+
+  it('defaults to withholding certification for an unknown drill', () => {
+    // Silently awarding stars for a drill nobody has reviewed is the worse of the
+    // two failure modes.
+    expect(certifiesMastery('chordQuest')).toBe(false);
+  });
+
+  it('agrees with the catalogue entry', () => {
+    for (const drill of DRILLS) {
+      expect(certifiesMastery(drill.id)).toBe(drill.certifiesMastery);
+    }
+  });
+});
+
+describe('the drill catalogue', () => {
+  it('lists the chunk drill, so it is no longer dead code', () => {
+    expect(DRILLS.map((d) => d.id)).toContain(CHUNK_DRILL_ID);
+  });
+
+  it('gives every drill a name and a summary', () => {
+    for (const drill of DRILLS) {
+      expect(drill.name.length).toBeGreaterThan(0);
+      expect(drill.summary.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('finds a drill by id and returns undefined for an unknown one', () => {
+    expect(findDrill(SCALE_RUNNER_ID)?.name).toBe('Scale Runner');
+    expect(findDrill('nope')).toBeUndefined();
   });
 });

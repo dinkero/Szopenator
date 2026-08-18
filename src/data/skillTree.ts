@@ -277,9 +277,22 @@ export const SKILL_TREE: readonly SkillTreeNode[] = [
     name: 'Chunk drills',
     summary:
       'Isolate one thumb-under crossing and loop it. Deep practice, right at the edge of what you can do.',
-    requires: ['scales.upTempo'],
+    /*
+     * Moved off the starter keys rather than staying behind `scales.upTempo`.
+     *
+     * Isolating a crossing is a *remedy*, and gating it behind silver stars in
+     * six keys put it out of reach of exactly the player it helps most — someone
+     * whose crossings are the reason they cannot get the scale up to tempo. The
+     * results card already coaches "back up and nail the crossing"; the drill
+     * that does that has to be reachable when the advice is given.
+     *
+     * No star requirement of its own: a chunk drill certifies nothing (see
+     * `certifiesMastery` in `./drills`), so gating it on stars would ask the
+     * player to earn stars in order to unlock practice that cannot award any.
+     */
+    requires: ['foundation.firstScale'],
     requirements: [],
-    availability: 'comingLater',
+    availability: 'playable',
   },
 
   /* ------------------------------------------------------------------ Harmony */

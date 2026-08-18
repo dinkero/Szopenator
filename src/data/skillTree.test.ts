@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { circleOfFifths } from '../core/theory/scale';
 import { cellId, type MasteryCell, type MasteryTier } from '../core/progression/mastery';
-import { SCALE_RUNNER_ID, STARTER_KEYS } from './drills';
+import { SCALE_RUNNER_ID, STARTER_KEYS, certifiesMastery } from './drills';
+import { CHUNK_DRILL_ID } from './chunkDrills';
 import {
   FLAT_KEYS,
   SHARP_KEYS,
@@ -106,13 +107,25 @@ describe('tree structure', () => {
 });
 
 describe('honesty about drills that do not exist', () => {
-  it('only ships Scale Runner', () => {
-    // If this fails a new drill has landed, and the availability flags below
-    // need revisiting rather than the test being relaxed.
-    expect([...builtDrillIds()]).toEqual([SCALE_RUNNER_ID]);
+  /*
+   * These two assertions used to read `[SCALE_RUNNER_ID]` exactly, and they were
+   * right to: for the whole of Phase 1 that was the truth. The chunk drill has
+   * now been wired up — its timeline is an ordinary `NoteTimeline`, so it runs
+   * through the same lane, session and scorer — so the truth has changed and the
+   * assertions change with it.
+   *
+   * Updated deliberately, not relaxed. The point of the original test was "no
+   * node may claim a drill that does not exist", and that property is asserted
+   * more strongly below than it was before: every built drill must be named, and
+   * every playable node's requirements must resolve to one of them.
+   */
+  it('ships Scale Runner and the chunk drill, and nothing else', () => {
+    // If this fails a new drill has landed, and the availability flags below need
+    // revisiting rather than the test being relaxed.
+    expect([...builtDrillIds()].sort()).toEqual([CHUNK_DRILL_ID, SCALE_RUNNER_ID].sort());
   });
 
-  it('never marks a node playable unless Scale Runner can actually fill it', () => {
+  it('never marks a node playable unless a built drill can actually fill it', () => {
     const built = builtDrillIds();
     for (const node of SKILL_TREE) {
       if (node.availability !== 'playable') continue;
@@ -121,6 +134,25 @@ describe('honesty about drills that do not exist', () => {
         expect(built.has(requirement.drillId)).toBe(true);
       }
     }
+  });
+
+  it('only lets a drill certify mastery if it is genuinely a test of the scale', () => {
+    /*
+     * The distinction the chunk drill forced into existence. A chunk is five or
+     * six notes looped slowly and is attributed to the parent scale's cell, so if
+     * it certified, one easy pass would award the whole scale a bronze star, a
+     * `bestBpm` and a personal best — and because ghost replay is keyed off that
+     * record, the scale's ghost would become a chunk loop.
+     */
+    expect(certifiesMastery(SCALE_RUNNER_ID)).toBe(true);
+    expect(certifiesMastery(CHUNK_DRILL_ID)).toBe(false);
+  });
+
+  it('refuses to certify a drill it has never heard of', () => {
+    // Defaulting open would mean a future drill silently awards stars before
+    // anyone has decided whether it should.
+    expect(certifiesMastery('chordQuest')).toBe(false);
+    expect(certifiesMastery('')).toBe(false);
   });
 
   it('marks every harmony, blues, songcraft and ear node as coming later', () => {

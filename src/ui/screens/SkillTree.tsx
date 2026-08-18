@@ -31,7 +31,15 @@ import {
   skillTreeView,
   unlockedKeys,
 } from '../../data/skillTree';
-import { SCALE_RUNNER_ID, makeInstance, suggestedBpm, type DrillInstance } from '../../data/drills';
+import {
+  SCALE_RUNNER_ID,
+  instanceFromChunk,
+  makeInstance,
+  suggestedBpm,
+  type DrillInstance,
+} from '../../data/drills';
+import { chunkInstancesFor, suggestedChunkBpm } from '../../data/chunkDrills';
+import { TEMPO_LADDER } from '../../core/exercise/timeline';
 import { emptyCell, type MasteryCell } from '../../core/progression/mastery';
 import { cellId } from '../../core/progression/mastery';
 import { useProfileStore } from '../../game/profileStore';
@@ -250,6 +258,28 @@ function instanceForNode(
     hand: 'right' as const,
   };
 
+  /*
+   * The chunk node drills the weakest key's crossing rather than its scale.
+   *
+   * Tempo comes from `suggestedChunkBpm`, which sits two rungs *below* the
+   * player's best — the opposite of `suggestedBpm`'s edge-of-ability push, and
+   * deliberately so: isolating a crossing is meant to happen below the speed at
+   * which it falls apart, because drilling it at the breaking tempo just
+   * rehearses the break.
+   *
+   * A key with no crossing in range yields no chunk, in which case this falls
+   * through to the ordinary scale instance rather than starting an empty drill.
+   */
+  if (node.id === CHUNK_NODE_ID) {
+    const [chunk] = chunkInstancesFor({
+      tonic: target.tonic,
+      hand: target.hand,
+      bpm: suggestedChunkBpm(target.cell.bestBpm, TEMPO_LADDER),
+      subdivision: 'quarter',
+    });
+    if (chunk !== undefined) return instanceFromChunk(chunk);
+  }
+
   return makeInstance({
     tonic: target.tonic,
     hand: target.hand,
@@ -257,6 +287,9 @@ function instanceForNode(
     subdivision: 'quarter',
   });
 }
+
+/** The one node backed by the chunk drill rather than by Scale Runner. */
+const CHUNK_NODE_ID = 'scales.chunkDrills';
 
 const TIER_RANK: Readonly<Record<MasteryCell['tier'], number>> = {
   none: 0,
