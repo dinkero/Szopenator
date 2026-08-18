@@ -35,7 +35,18 @@ import {
 } from '../core/scoring/live';
 import { coachingMessage, scoreAttempt, type DrillResult } from '../core/scoring/scoring';
 import type { MidiEvent } from '../core/scoring/events';
-import { awardXp, difficultyMultiplierForRung, levelForXp, type XpBreakdown } from '../core/progression/xp';
+import {
+  CLEAN_ATTEMPT_GRADE,
+  awardXp,
+  difficultyMultiplierForRung,
+  gradeAtLeast,
+  levelForXp,
+  type XpBreakdown,
+} from '../core/progression/xp';
+import {
+  completeDailyChallenge,
+  isDailyChallengePending,
+} from '../core/progression/streak';
 import { recordAttempt, tierForAttempt, isTierUpgrade } from '../core/progression/mastery';
 import { emptyCell } from '../core/progression/mastery';
 import {
@@ -46,7 +57,7 @@ import {
 } from '../core/profile/profile';
 import { comboIntensity } from '../audio/stems';
 import type { DrillInstance } from '../data/drills';
-import { rungIndexFor } from '../data/drills';
+import { dailyChallenge, rungIndexFor } from '../data/drills';
 import { getServices } from './services';
 import { computeAttemptAnchor, drillBeatCount } from './timing';
 import { flushProfileSave, todayKey, useProfileStore } from './profileStore';
@@ -64,6 +75,10 @@ export interface DrillOutcome {
   readonly leveledUp: boolean;
   readonly newLevel: number;
   readonly archivedFile: string | null;
+  /** True when this attempt advanced the Daily Challenge streak. */
+  readonly streakAdvanced: boolean;
+  /** Streak length after this attempt, so the card can show what was earned. */
+  readonly streakDays: number;
 }
 
 export interface DrillSession {
@@ -91,7 +106,23 @@ export interface DrillSession {
 /** How many recent hits to keep for the flash overlay. */
 const RECENT_HIT_LIMIT = 12;
 
-export function useDrillSession(instance: DrillInstance): DrillSession {
+export interface DrillSessionOptions {
+  /**
+   * True when this attempt is the day's Daily Challenge.
+   *
+   * The drill instance itself cannot answer this: the daily is an ordinary
+   * `DrillInstance` picked by `dailyChallenge`, and the same key/hand/tempo can
+   * equally be reached from a quest, the skill tree or the mastery grid.
+   * Streak credit therefore has to be told, not inferred.
+   */
+  readonly isDaily?: boolean;
+}
+
+export function useDrillSession(
+  instance: DrillInstance,
+  options: DrillSessionOptions = {}
+): DrillSession {
+  const isDaily = options.isDaily ?? false;
   const services = getServices();
   const profile = useProfileStore((s) => s.profile);
   const updateProfile = useProfileStore((s) => s.update);
@@ -118,6 +149,20 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
   const phaseRef = useRef<DrillPhase>('idle');
   const timelineRef = useRef<NoteTimeline>(timeline);
   const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /**
+   * Attempts started on this screen, counting retries.
+   *
+   * `retry` deliberately abandons and starts again rather than resuming, so
+   * without a counter nothing distinguishes a first run from a fifth. The Daily
+   * Challenge bonus is specified as a *clean first attempt* (plan §6), and a
+   * bonus that could be farmed by retrying until the grade lands would reward
+   * persistence at the keyboard rather than the pass itself.
+   *
+   * A ref, not state: it must be readable inside the completion callback without
+   * being a dependency of it, and nothing renders from it.
+   */
+  const attemptCountRef = useRef(0);
 
   // Refs are synced in an effect, never during render: a discarded concurrent
   // render must not publish state that was never committed.
@@ -244,12 +289,60 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
     const day = todayKey();
     const rung = rungIndexFor(instance.subdivision, instance.bpm);
 
+    /*
+     * Daily Challenge credit.
+     *
+     * Two separate questions, deliberately answered differently:
+     *
+     *  1. **Does the streak advance?** On any *completed* daily attempt, pass or
+     *     not. The streak counts days practised, not days performed well. Gating
+     *     it on a grade would mean a player having a bad evening loses the streak
+     *     they showed up for — and because the daily is generated, a run of
+     *     tempos slightly beyond them would end the streak permanently rather
+     *     than temporarily. `data/drills` already bounds the daily to the lower
+     *     half of the ladder for exactly that reason; refusing credit for a
+     *     completed attempt would undo that safeguard. It also matches the tone
+     *     rule: failure coaches, it never punishes.
+     *
+     *  2. **Does the XP bonus pay?** Only on a *clean first* attempt, per plan
+     *     §6. "Clean" is `CLEAN_ATTEMPT_GRADE` — grade A, composite ≥ 92 — which
+     *     is the existing band for "played it properly" and the same bar silver
+     *     mastery uses, so the player is not asked to learn a second private
+     *     threshold. S (≥ 97) would make the bonus a near-perfection tax; B
+     *     (≥ 84) would pay it for almost anything.
+     *
+     * "First" is the first attempt of this visit to the screen, including
+     * retries and restarts after a pause: `retry` abandons and starts over, so a
+     * bonus that survived retries could be farmed by rerunning until the grade
+     * landed, which rewards persistence at the keyboard rather than the pass.
+     *
+     * The bonus is also withheld once the day's challenge is already done, so
+     * "Run it again" is practice rather than a second payout.
+     */
+    const dailyPending = isDaily && isDailyChallengePending(profile.streak, day);
+    const earnedDailyBonus =
+      dailyPending &&
+      attemptCountRef.current <= 1 &&
+      gradeAtLeast(result.grade, CLEAN_ATTEMPT_GRADE);
+
+    // Read from the day's challenge rather than hard-coded, so the multiplier
+    // the home screen advertises and the one that pays cannot drift apart.
+    const dailyChallengeBonus = earnedDailyBonus ? dailyChallenge(day).cleanBonus : 1;
+
     const xp = awardXp({
       composite: result.composite,
       maxCombo: result.maxCombo,
+      // The streak the player brought *into* the attempt. Advancing it below and
+      // then multiplying by the new value would pay today's day twice.
       streakDays: profile.streak.current,
       difficultyMultiplier: difficultyMultiplierForRung(rung),
+      dailyChallengeBonus,
     });
+
+    // For the results card only; the durable update is applied to the store's
+    // own streak below. `completeDailyChallenge` applies decay itself, so decay
+    // must not be applied around it.
+    const streakUpdate = isDaily ? completeDailyChallenge(profile.streak, day) : null;
 
     const previous = profile.records[instance.cellId] ?? null;
     const personalBest = isPersonalBest(profile, instance.cellId, result.composite);
@@ -296,6 +389,11 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
         totalXp: current.totalXp + xp.total,
         totalAttempts: current.totalAttempts + 1,
         cells: { ...current.cells, [instance.cellId]: updatedCell },
+        // Recomputed from `current` rather than reusing `streakUpdate`, because
+        // the store is the authority on the streak and this mutator can run
+        // against a profile that changed after `finish` began. The function is
+        // idempotent per day, so a second daily attempt today is a no-op.
+        streak: isDaily ? completeDailyChallenge(current.streak, day).state : current.streak,
       };
       next = withPracticeDay(next, day);
       next = withRecord(next, {
@@ -342,9 +440,11 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
       leveledUp: newLevel > previousLevel,
       newLevel,
       archivedFile: archived?.file ?? null,
+      streakAdvanced: streakUpdate?.advanced ?? false,
+      streakDays: streakUpdate?.state.current ?? profile.streak.current,
     });
     changePhase('results');
-  }, [services, profile, instance, updateProfile, changePhase]);
+  }, [services, profile, instance, isDaily, updateProfile, changePhase]);
 
   /* ---------------------------------------------------------------------- */
   /* Transport                                                               */
@@ -356,6 +456,13 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
 
     // Must be awaited inside the user gesture that triggered the start.
     await audio.start();
+
+    // Counted here rather than before the await: if audio fails to boot no
+    // attempt happens, and inflating the count would silently deny the daily
+    // bonus on the run that does start. Mutating a ref outside render is
+    // legitimate; this is an event handler, not a render pass.
+    attemptCountRef.current += 1;
+
     audio.setBpm(instance.bpm);
     audio.setMasterVolume(profile.settings.masterVolume);
 
@@ -482,6 +589,14 @@ export function useDrillSession(instance: DrillInstance): DrillSession {
     abandon();
   }, [abandon]);
 
+  /**
+   * Abandons the current attempt and runs the drill again from the count-off.
+   *
+   * The attempt counter is *not* reset: `start` increments it, so the second run
+   * of a session reads as the second attempt and no longer qualifies for the
+   * Daily Challenge's clean-first-attempt bonus. Retrying remains entirely free
+   * otherwise — the streak, the XP and the mastery record are all unaffected.
+   */
   const retry = useCallback(async () => {
     abandon();
     await start();

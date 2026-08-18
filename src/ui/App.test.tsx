@@ -282,6 +282,68 @@ describe('App', () => {
     });
   });
 
+  it('carries the daily flag into the drill screen', async () => {
+    // The defect this guards: `isDaily` was dropped at the `ScaleRunner` prop
+    // boundary, so the session never learned the attempt was the daily and the
+    // streak could not advance. The marker is the visible proof the flag arrived.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Start the challenge').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Daily Challenge · builds your streak/)).toBeDefined();
+    });
+  });
+
+  it('does not mark a quest drill as the daily', async () => {
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Quest 1')).toBeDefined();
+    });
+
+    // The first quest's own Start button, not the challenge's.
+    const questCard = screen.getByText('Quest 1').closest('.quest-card');
+    const start = questCard?.querySelector('button');
+    if (start === null || start === undefined) throw new Error('quest card has no start button');
+
+    await act(async () => {
+      start.click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Ready?')).toBeDefined();
+    });
+    expect(screen.queryByText(/builds your streak/)).toBeNull();
+  });
+
+  it('never threatens the player with the streak on the drill screen', async () => {
+    // Failure states coach; they never shame. The marker states what completing
+    // the run earns, and says nothing about what missing it would cost.
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await act(async () => {
+      screen.getByText('Start the challenge').click();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Ready?')).toBeDefined();
+    });
+
+    const text = document.body.textContent;
+    expect(text).not.toMatch(/lose your streak|streak will (be )?(lost|reset)|don't fail/i);
+  });
+
   it('never renders staff-notation language anywhere on the home screen', async () => {
     // No staff notation in v1, on any screen, in any tooltip.
     render(<App />);

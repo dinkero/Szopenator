@@ -96,8 +96,12 @@ export function App(): React.JSX.Element {
                 transition={{ duration: 0.18 }}
                 className="screen-wrapper"
               >
+                {/* `isDaily` decides whether finishing this run advances the
+                    streak, so it must survive the whole way from the card that
+                    started the drill down into the session. */}
                 <ScaleRunner
                   instance={screen.instance}
+                  isDaily={screen.isDaily}
                   onExit={() => {
                     setScreen({ name: 'home' });
                   }}
