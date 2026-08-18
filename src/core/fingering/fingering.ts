@@ -190,6 +190,90 @@ export function crossingIndices(fingers: readonly Finger[], hand: Hand): number[
 }
 
 /**
+ * The two physical moves a scale crossing can be.
+ *
+ * `thumbUnder` is the thumb passing beneath the hand to land on the next note;
+ * `fingerOver` is a longer finger crossing over the stationary thumb. Both are
+ * *prescribed* by the fingering table — nothing observes which finger actually
+ * played, and nothing may.
+ */
+export type CrossingKind = 'thumbUnder' | 'fingerOver';
+
+/**
+ * Classifies a crossing from the pair of fingers either side of it.
+ *
+ * Every crossing in a scale fingering involves the thumb: either the thumb
+ * arrives, having passed under the hand, or the thumb is left behind while a
+ * longer finger crosses over it. Which of the two fingers is the thumb settles
+ * it.
+ *
+ * A pair with no thumb on either side is not a scale crossing at all, and is
+ * rejected rather than guessed at — silently reporting it as a finger-over would
+ * put a wrong instruction in front of the player.
+ */
+export function crossingKind(fromFinger: Finger, toFinger: Finger): CrossingKind {
+  if (toFinger === 1) return 'thumbUnder';
+  if (fromFinger === 1) return 'fingerOver';
+  throw new Error(
+    `Not a crossing: neither finger ${fromFinger} nor ${toFinger} is the thumb`
+  );
+}
+
+/**
+ * Crossing indices for a run whose pitch direction can change, e.g. an
+ * up-and-down pass.
+ *
+ * `crossingIndices` assumes the pitch only ever rises, which is why it can read
+ * a fingering as a bare number sequence. Once a run turns around, that
+ * assumption inverts: descending, the right hand's finger numbers are *supposed*
+ * to fall, so a rise is the crossing. Rather than take the direction as a
+ * parameter and trust the caller, this derives it per step from the notes
+ * themselves, so an up-and-down pass is handled correctly across its apex.
+ *
+ * The rule in one line: a crossing is a step where the finger number moves
+ * contrary to the direction the hand's natural finger order would take it.
+ *
+ * Notes and fingers must be the same length — a mismatch means notes and
+ * fingering have drifted out of step, which is a caller bug rather than
+ * something to paper over.
+ */
+export function crossingIndicesForRun(
+  notes: readonly MidiNote[],
+  fingers: readonly Finger[],
+  hand: Hand
+): number[] {
+  if (notes.length !== fingers.length) {
+    throw new Error(
+      `notes and fingers must be the same length, got ${notes.length} and ${fingers.length}`
+    );
+  }
+
+  const crossings: number[] = [];
+
+  for (let i = 1; i < fingers.length; i += 1) {
+    const previousFinger = fingers[i - 1];
+    const finger = fingers[i];
+    const previousNote = notes[i - 1];
+    const note = notes[i];
+    if (previousFinger === undefined || finger === undefined) continue;
+    if (previousNote === undefined || note === undefined) continue;
+
+    // A repeated pitch has no direction, so it cannot be a crossing.
+    if (note === previousNote) continue;
+
+    const ascending = note > previousNote;
+    // Ascending, the right hand walks up through the fingers and the left hand
+    // walks down. Descending, both reverse.
+    const fingersShouldRise = ascending === (hand === 'right');
+    const fingerRose = finger > previousFinger;
+
+    if (fingerRose !== fingersShouldRise) crossings.push(i);
+  }
+
+  return crossings;
+}
+
+/**
  * Pairs the notes of an ascending major scale with their prescribed fingers.
  *
  * `startNote` must be a sounding tonic; its pitch class selects the fingering,
