@@ -60,6 +60,11 @@ function makeOutcome(quality: 'clean' | 'weak'): DrillOutcome {
     leveledUp: false,
     newLevel: 1,
     archivedFile: null,
+    // Not a Daily Challenge run, so nothing advanced. The streak still carries
+    // the value awardXp was given above, since the card shows what the player
+    // brought into the attempt.
+    streakAdvanced: false,
+    streakDays: 1,
   };
 }
 

@@ -1,24 +1,77 @@
 {
-  "worktrees": {},
+  "worktrees": {
+    "wt-1786977686884-2": {
+      "branch": "fix-daily-streak",
+      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/phase2-skill-tree",
+      "parentBranch": "main",
+      "createdAt": "2026-08-17T14:41:26.884Z",
+      "remote": "origin",
+      "label": "skill tree mastery",
+      "branchOwned": true,
+      "originalBranch": "phase2-skill-tree"
+    },
+    "wt-1786977688666-3": {
+      "branch": "fix-chunk-drills",
+      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/phase2-stats",
+      "parentBranch": "main",
+      "createdAt": "2026-08-17T14:41:28.666Z",
+      "remote": "origin",
+      "label": "stats history",
+      "branchOwned": true,
+      "originalBranch": "phase2-stats"
+    },
+    "wt-1786977690643-4": {
+      "branch": "fix-tempo-backoff",
+      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/phase2-ghost-replay",
+      "parentBranch": "main",
+      "createdAt": "2026-08-17T14:41:30.643Z",
+      "remote": "origin",
+      "label": "ghost replay",
+      "branchOwned": true,
+      "originalBranch": "phase2-ghost-replay"
+    }
+  },
   "sessions": {
-    "ses_ff06bc5efffeJimOjZ0riohoD0": {
+    "ses_feeea8b34ffeV4T6yxCnhux8FT": {
       "worktreeId": null,
-      "createdAt": "2026-08-17T11:56:07.598Z"
+      "createdAt": "2026-08-17T18:56:53.977Z"
     },
-    "ses_ff04c1361ffeTwpYXoQexpS3pm": {
-      "worktreeId": null,
-      "createdAt": "2026-08-17T12:30:44.938Z"
+    "ses_feed0ccc7ffevvcOkuTy44WPpS": {
+      "worktreeId": "wt-1786977690643-4",
+      "createdAt": "2026-08-17T19:25:01.117Z"
     },
-    "ses_ff01e1d22ffewjBdM957Vhp2I8": {
+    "ses_feed059b9ffe9BIvY6hk8vEuU7": {
+      "worktreeId": "wt-1786977688666-3",
+      "createdAt": "2026-08-17T19:25:30.570Z"
+    },
+    "ses_feed03069ffe844EGUJoh3GBBW": {
+      "worktreeId": "wt-1786977686884-2",
+      "createdAt": "2026-08-17T19:25:41.146Z"
+    },
+    "ses_feb9814f3ffeFfsnxLEbVy5zYj": {
       "worktreeId": null,
-      "createdAt": "2026-08-17T13:20:57.076Z"
+      "createdAt": "2026-08-18T10:25:49.904Z"
     }
   },
   "tabOrder": {
     "local": [
-      "ses_ff06bc5efffeJimOjZ0riohoD0",
-      "ses_ff04c1361ffeTwpYXoQexpS3pm"
+      "ses_feeea8b34ffeV4T6yxCnhux8FT",
+      "ses_feb9814f3ffeFfsnxLEbVy5zYj"
+    ],
+    "wt-1786977690643-4": [
+      "ses_feed0ccc7ffevvcOkuTy44WPpS"
+    ],
+    "wt-1786977688666-3": [
+      "ses_feed059b9ffe9BIvY6hk8vEuU7"
+    ],
+    "wt-1786977686884-2": [
+      "ses_feed03069ffe844EGUJoh3GBBW"
     ]
   },
+  "worktreeOrder": [
+    "wt-1786977686884-2",
+    "wt-1786977688666-3",
+    "wt-1786977690643-4"
+  ],
   "sessionsCollapsed": true
 }
