@@ -19,6 +19,7 @@ import {
 import { streakMultiplier } from '../../core/progression/xp';
 import { summariseMastery } from '../../core/progression/mastery';
 import { dailyChallenge, selectQuests, type DrillInstance } from '../../data/drills';
+import { unlockedKeys } from '../../data/skillTree';
 import { todayKey, useProfileStore } from '../../game/profileStore';
 import { MidiControls } from '../components/MidiPanel';
 
@@ -46,10 +47,43 @@ export function Home({
   const level = levelProgress(profile.totalXp);
   const cells = useMemo(() => Object.values(profile.cells), [profile.cells]);
 
-  const daily = useMemo(() => dailyChallenge(today), [today]);
+  /*
+   * Keys the tree has opened, which is what makes unlocking a key branch
+   * something the player can feel.
+   *
+   * `dailyChallenge` and `selectQuests` both default to `STARTER_KEYS`, so
+   * omitting this — as this screen previously did — left the rotation stuck on
+   * C, G and F however far the tree had been opened. The plan's whole "key
+   * variety, otherwise you'll find yourself trapped" mechanism runs through
+   * these two calls.
+   *
+   * Memoised on `unlockedNodeIds` because `unlockedKeys` returns a fresh array;
+   * without that the daily and the quests would be recomputed on every render.
+   * The daily is seeded by day, so recomputation would not change *what* it is —
+   * see below — but the quest cards would churn their React keys for nothing.
+   */
+  const keys = useMemo(
+    () => unlockedKeys(profile.unlockedNodeIds),
+    [profile.unlockedNodeIds]
+  );
+
+  /*
+   * Widening the pool cannot break an already-completed daily.
+   *
+   * `dailyChallenge` is a pure function of the day key and the key pool, and
+   * nothing persists the instance it produced: the streak stores only
+   * `lastCompletedDay`, and `isDailyChallengePending` compares that day to
+   * today. So if the pool widens mid-day — the only way that happens is the tree
+   * opening a branch, which requires finishing a drill — today's card may name a
+   * different key, but the completed/pending state and the streak are untouched.
+   * That is deliberately the safe direction: the alternative, persisting today's
+   * generated instance, would add a migration and a stale-state failure mode to
+   * protect a cosmetic label.
+   */
+  const daily = useMemo(() => dailyChallenge(today, keys), [today, keys]);
   const quests = useMemo(
-    () => selectQuests(cells, { today, count: 2 }),
-    [cells, today]
+    () => selectQuests(cells, { today, count: 2, unlockedKeys: keys }),
+    [cells, today, keys]
   );
 
   const dailyPending = isDailyChallengePending(profile.streak, today);
