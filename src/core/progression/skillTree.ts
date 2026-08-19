@@ -24,7 +24,8 @@
  * owns the curriculum content and the id encoding.
  */
 
-import { keyContext, keyName } from '../theory/scale';
+import { keyContext, keyLabel } from '../theory/scale';
+import type { ScaleType } from '../theory/scale';
 import { bestTier, type MasteryTier } from './mastery';
 
 export type SkillNodeState = 'locked' | 'available' | 'unlocked';
@@ -71,6 +72,17 @@ export interface KeysRequirement {
   readonly hands: 'either' | 'both';
   readonly drillId: string | null;
   readonly drillLabel: string | null;
+  /**
+   * Scale shape the requirement's key names are spelled and labelled for.
+   *
+   * A key name has no single correct spelling — `spellingForKey` decides it from
+   * the scale context, and it forces flats for blues and minor pentatonic
+   * regardless of tonic. So a blues requirement listing `Eb blues` must say so
+   * through a `ScaleType`, not through a bare pitch class that would come back as
+   * `D#` in a sharp context. Defaults to `major`, which every existing
+   * requirement means.
+   */
+  readonly scaleType: ScaleType;
 }
 
 export type SkillRequirement = StarsRequirement | KeysRequirement;
@@ -159,6 +171,7 @@ export function keysRequirement(options: {
   hands?: 'either' | 'both';
   drillId?: string;
   drillLabel?: string;
+  scaleType?: ScaleType;
 }): KeysRequirement {
   return {
     kind: 'keys',
@@ -167,6 +180,7 @@ export function keysRequirement(options: {
     hands: options.hands ?? 'either',
     drillId: options.drillId ?? null,
     drillLabel: options.drillLabel ?? null,
+    scaleType: options.scaleType ?? 'major',
   };
 }
 
@@ -196,9 +210,15 @@ const TIER_WORDS: Readonly<Record<MasteryTier, string>> = {
 /* Requirement evaluation                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** Key name for a requirement sentence. Letter names only — never notation. */
-function majorKeyName(tonic: number): string {
-  return keyName(keyContext(tonic, 'major'));
+/**
+ * Key label for a requirement sentence. Letter names only — never notation.
+ *
+ * `keyLabel` produces both the name and the scale word from one `KeyContext`, so
+ * the spelling and the label can never disagree: `Eb blues` rather than the
+ * `D# blues` a sharp-spelled name would give, and `Bb major` rather than `A#`.
+ */
+function scaleKeyLabel(tonic: number, scaleType: ScaleType): string {
+  return keyLabel(keyContext(tonic, scaleType));
 }
 
 /** "C, G and F" — the Oxford-comma-free list style the copy uses elsewhere. */
@@ -292,7 +312,9 @@ export function evaluateRequirement(
   const have = satisfied.length;
   const met = have >= need;
   const handPhrase = requirement.hands === 'both' ? 'with both hands' : 'with either hand';
-  const keyList = formatList(requirement.tonics.map((tonic) => `${majorKeyName(tonic)} major`));
+  const keyList = formatList(
+    requirement.tonics.map((tonic) => scaleKeyLabel(tonic, requirement.scaleType))
+  );
 
   return {
     requirement,

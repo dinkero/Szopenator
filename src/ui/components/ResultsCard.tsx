@@ -23,6 +23,17 @@ import type { DrillOutcome } from '../../game/useDrillSession';
 export interface ResultsCardProps {
   readonly outcome: DrillOutcome;
   readonly bpm: number;
+  /**
+   * Whether the drill just played had a prescribed fingering.
+   *
+   * The disclaimer has to differ, and not cosmetically. On a major scale the
+   * honest line is "fingering is displayed but never scored — trust the pattern".
+   * On a shape with no fingering tables, telling the player to trust a prescribed
+   * pattern would point at one that does not exist. Defaults to `true`, which is
+   * what every drill with a fingering means and what the only caller meant before
+   * a second shape existed.
+   */
+  readonly hasPrescribedFingering?: boolean;
   readonly onRetry: () => void;
   readonly onExit: () => void;
   /**
@@ -47,6 +58,7 @@ const GRADE_LABELS: Readonly<Record<TimingGrade, string>> = {
 export function ResultsCard({
   outcome,
   bpm,
+  hasPrescribedFingering = true,
   onRetry,
   onExit,
   backOff = null,
@@ -188,8 +200,18 @@ export function ResultsCard({
       </footer>
 
       <p className="fingering-disclaimer dim">
-        Finger numbers are guidance. MIDI cannot see which finger you used, so fingering is
-        never scored — at {bpm} bpm, trust the prescribed pattern.
+        {hasPrescribedFingering ? (
+          <>
+            Finger numbers are guidance. MIDI cannot see which finger you used, so fingering is
+            never scored — at {bpm} bpm, trust the prescribed pattern.
+          </>
+        ) : (
+          <>
+            No fingering was prescribed for this shape, and none was scored — MIDI cannot see which
+            finger you used either way. At {bpm} bpm, the evenness score is the honest read on how
+            well the hand is moving.
+          </>
+        )}
       </p>
     </motion.div>
   );

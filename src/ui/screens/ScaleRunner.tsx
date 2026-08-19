@@ -13,14 +13,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { clampToPiano } from '../../core/theory/pitch';
-import { keyContext, keyName } from '../../core/theory/scale';
+import { keyContext, keyLabel } from '../../core/theory/scale';
 import type { TimingGrade } from '../../core/scoring/scoring';
 import { useDrillSession } from '../../game/useDrillSession';
 import { useGhostReplay } from '../../game/useGhostReplay';
 import { useAppVoice } from '../../game/useAppVoice';
 import { useProfileStore } from '../../game/profileStore';
 import { getServices } from '../../game/services';
-import { suggestTempoBackOff, type DrillInstance } from '../../data/drills';
+import {
+  hasPrescribedFingering,
+  suggestTempoBackOff,
+  type DrillInstance,
+} from '../../data/drills';
 import { Keyboard } from '../components/Keyboard';
 import { NoteLane } from '../components/NoteLane';
 import { ComboCounter, CountOff, EvennessRibbon, LiveStats, StemIndicator } from '../components/Hud';
@@ -168,7 +172,28 @@ export function ScaleRunner({
     return next === undefined ? [] : [next.note];
   }, [session.phase, session.timeline, resolved]);
 
-  const key = keyContext(instance.tonic, 'major');
+  /*
+   * The key context, built from the drill's own scale type.
+   *
+   * This is what makes a blues drill spell its accidentals with flats everywhere
+   * on this screen — the header, the keyboard labels, the results card — because
+   * `spellingForKey` forces flats for blues regardless of tonic. Hard-coding
+   * `'major'` here, as this line previously did, would have printed `A#` on a Bb
+   * blues drill and silently contradicted the label above it.
+   */
+  const key = keyContext(instance.tonic, instance.scaleType);
+
+  /*
+   * Whether this drill has a prescribed fingering.
+   *
+   * `core/fingering` covers the 12 major scales and nothing else, so a blues
+   * timeline carries null fingers and no crossings by design. The screen has to
+   * say so rather than leave the player looking at note blocks with no numbers on
+   * them and wondering what broke — hard rule 4 forbids inventing a fingering as
+   * firmly as it forbids claiming to detect one.
+   */
+  const fingered = hasPrescribedFingering(instance.drillId);
+
   const isRunning = session.phase === 'playing' || session.phase === 'countOff';
 
   // Set only on a chunk drill, and the one thing that makes this screen render as
@@ -271,7 +296,7 @@ export function ScaleRunner({
             ← Back
           </button>
           <h1>
-            {keyName(key)} major · {instance.hand === 'right' ? 'Right hand' : 'Left hand'}
+            {keyLabel(key)} · {instance.hand === 'right' ? 'Right hand' : 'Left hand'}
           </h1>
           {/* A chunk is not an octave of anything, so it reports what it actually
               is: the crossing, the move, and how many times round. */}
@@ -352,10 +377,23 @@ export function ScaleRunner({
                 >
                   <h2>Ready?</h2>
                   {chunk === undefined ? (
-                    <p className="dim">
-                      One bar of count-off, then play the scale up and back down. Finger numbers
-                      ride on each note.
-                    </p>
+                    fingered ? (
+                      <p className="dim">
+                        One bar of count-off, then play the scale up and back down. Finger numbers
+                        ride on each note.
+                      </p>
+                    ) : (
+                      /* Stated up front rather than left as a blank. There is no
+                         standard fingering for this shape to prescribe, and
+                         inventing one would be exactly the overclaim hard rule 4
+                         forbids — the honest framing is that the shape is the
+                         thing being learned. */
+                      <p className="dim">
+                        One bar of count-off, then play the scale up and back down. No finger
+                        numbers on this one — there is no standard fingering for it, so use whatever
+                        gets you through cleanly and keep the touch even.
+                      </p>
+                    )
                   ) : (
                     <>
                       {/* Describes the prescribed move. Never claims the app can
@@ -457,6 +495,7 @@ export function ScaleRunner({
             <ResultsCard
               outcome={session.outcome}
               bpm={instance.bpm}
+              hasPrescribedFingering={fingered}
               onRetry={() => {
                 void session.retry();
               }}

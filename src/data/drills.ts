@@ -10,7 +10,8 @@
  * second one starts, so this module is deliberately narrow.
  */
 
-import { circleOfFifths, keyContext, keyName } from '../core/theory/scale';
+import { circleOfFifths, keyContext, keyLabel } from '../core/theory/scale';
+import type { ScaleType } from '../core/theory/scale';
 import { pitchClassOf, type PitchClass } from '../core/theory/pitch';
 import type { Hand } from '../core/fingering/fingering';
 import type { ChunkSegment } from '../core/fingering/chunks';
@@ -34,6 +35,32 @@ import type { DayKey } from '../core/progression/streak';
 
 export const SCALE_RUNNER_ID = 'scaleRunner';
 
+/**
+ * The blues scale run.
+ *
+ * A **separate drill id**, not a variant of `scaleRunner`, and that decision is
+ * the load-bearing one in this whole feature. Mastery cells are addressed by
+ * `drillId:tonic:hand` — three colon-separated parts, and two independent parsers
+ * depend on exactly three. `parseCellId` below is lenient, but
+ * `core/stats/keyProgress.parseCellCoordinates` returns `null` for anything else,
+ * and a null there silently drops the attempt from every stats chart with no
+ * error anywhere.
+ *
+ * So a fourth `scaleType` segment is not an option. Nor is reusing
+ * `scaleRunner:0:right` for a C blues run: that cell already means C *major*, and
+ * a blues pass would award the major scale's star, replace its personal best, and
+ * therefore hand its ghost replay a blues run. Both failures are silent.
+ *
+ * Folding the scale type into the drill id resolves both at once. The id stays
+ * three parts, both parsers keep working unchanged, and `scaleTypeFor` recovers
+ * the scale from the drill — so the cell id still fully determines what was
+ * played. It also matches what the mastery grid already is: its axis is
+ * `key × drill × hand`, and "the blues scale in C" genuinely is a different skill
+ * from "C major", not the same skill with a flag on it. No profile migration:
+ * blues cells are simply new keys in a record that was always open-ended.
+ */
+export const BLUES_SCALE_ID = 'bluesScale';
+
 export interface DrillDefinition {
   readonly id: string;
   readonly name: string;
@@ -50,6 +77,15 @@ export interface DrillDefinition {
    * each call site.
    */
   readonly certifiesMastery: boolean;
+  /**
+   * The scale shape this drill runs.
+   *
+   * On the definition rather than on each instance's caller, so the drill id is
+   * enough to recover the scale — which is what lets a three-part cell id stay
+   * unambiguous. The chunk drill carves its segment out of a major scale, so it
+   * reports `major` honestly.
+   */
+  readonly scaleType: ScaleType;
 }
 
 export const DRILLS: readonly DrillDefinition[] = [
@@ -58,6 +94,30 @@ export const DRILLS: readonly DrillDefinition[] = [
     name: 'Scale Runner',
     summary: 'Play the scale with the falling notes. Even touch, steady pulse.',
     certifiesMastery: true,
+    scaleType: 'major',
+  },
+  {
+    id: BLUES_SCALE_ID,
+    name: 'Blues Scale',
+    summary:
+      'Six notes and the flattened fifth. Same lane, same even touch — no prescribed fingering.',
+    /*
+     * Certifies, unlike the chunk drill, and for the opposite reason.
+     *
+     * A chunk is a five-note loop pitched below the tempo that breaks it, so it
+     * grades S by construction and shares the parent scale's cell — certifying
+     * would be a claim about a skill it never tested. A blues scale run is a
+     * whole scale, up and back down, graded by the same `scoreAttempt` against
+     * the same timing windows, on its *own* cells. Bronze here means "I can play
+     * the blues scale in this key at all", which is exactly true, and gold still
+     * demands S at 120 bpm with evenness above 85.
+     *
+     * The absence of prescribed fingering does not weaken that. The star tiers
+     * measure grade, tempo and evenness; none of them has ever measured
+     * fingering, because MIDI cannot see it.
+     */
+    certifiesMastery: true,
+    scaleType: 'blues',
   },
   {
     id: CHUNK_DRILL_ID,
@@ -65,6 +125,7 @@ export const DRILLS: readonly DrillDefinition[] = [
     summary: CHUNK_DRILL.summary,
     // Practice, not a test. See `certifiesMastery` above.
     certifiesMastery: false,
+    scaleType: 'major',
   },
 ];
 
@@ -82,6 +143,33 @@ export function findDrill(drillId: string): DrillDefinition | undefined {
  */
 export function certifiesMastery(drillId: string): boolean {
   return findDrill(drillId)?.certifiesMastery ?? false;
+}
+
+/**
+ * The scale shape a drill runs.
+ *
+ * Defaults to `major` for an unknown id, which is the safe direction: a drill this
+ * module has never heard of is far more likely to be a major-scale variant than a
+ * blues one, and a wrong shape would produce a timeline of the wrong notes rather
+ * than a silent data problem.
+ */
+export function scaleTypeFor(drillId: string): ScaleType {
+  return findDrill(drillId)?.scaleType ?? 'major';
+}
+
+/**
+ * Whether this drill has a prescribed fingering at all.
+ *
+ * Only the major-scale shapes do: `core/fingering` covers the 12 major scales and
+ * nothing else, and `exerciseNotes` returns null fingers for every other scale
+ * type rather than inventing plausible-looking numbers. Surfaced here so the UI
+ * can *say* that no fingering is prescribed instead of rendering a lane full of
+ * blank badges and letting the player wonder what they are missing. Hard rule 4
+ * cuts both ways: fingering is displayed where it is prescribed, and where it is
+ * not, the app must not imply one exists.
+ */
+export function hasPrescribedFingering(drillId: string): boolean {
+  return scaleTypeFor(drillId) === 'major';
 }
 
 /**
@@ -111,6 +199,16 @@ export interface DrillInstance {
   readonly subdivision: Subdivision;
   readonly octaves: number;
   /**
+   * The scale shape to play.
+   *
+   * Always derived from `drillId` via `scaleTypeFor`, never set independently, so
+   * the label, the timeline and the mastery cell cannot disagree about what is
+   * being played. Carried on the instance anyway because the instance is what the
+   * screen state owns and what `useDrillSession` is keyed to — the timeline
+   * builder should not have to reach back into the catalogue.
+   */
+  readonly scaleType: ScaleType;
+  /**
    * Mastery cell this instance is attributed to.
    *
    * "Attributed to", not "fills": a chunk instance points at the scale it is
@@ -135,19 +233,35 @@ export interface DrillInstance {
 /** Keys the curriculum starts with: C, G and F, per the fingering-first plan. */
 export const STARTER_KEYS: readonly PitchClass[] = [0, 7, 5];
 
-/** Human-readable label for a drill instance. Letter names only — never notation. */
+/**
+ * Human-readable label for a drill instance. Letter names only — never notation.
+ *
+ * The scale name comes from `keyLabel`, which pairs the tonic with the key's own
+ * spelling preference. That is what makes a blues drill read `Eb blues` rather
+ * than `D# blues`: `spellingForKey` forces flats for blues and minor pentatonic
+ * regardless of tonic, because that is how the flattened third, fifth and seventh
+ * are always named in the material. Hard-coding ` major` here, as this function
+ * previously did, would have mislabelled every non-major drill.
+ */
 export function describeInstance(
   tonic: PitchClass,
   hand: Hand,
   bpm: number,
-  subdivision: Subdivision
+  subdivision: Subdivision,
+  scaleType: ScaleType = 'major'
 ): string {
-  const key = keyName(keyContext(tonic, 'major'));
   const handLabel = hand === 'right' ? 'right hand' : 'left hand';
-  return `${key} major · ${handLabel} · ${subdivision} · ${bpm} bpm`;
+  return `${keyLabel(keyContext(tonic, scaleType))} · ${handLabel} · ${subdivision} · ${bpm} bpm`;
 }
 
-/** Builds a drill instance, deriving its cell id and label. */
+/**
+ * Builds a drill instance, deriving its cell id, scale type and label.
+ *
+ * The scale type is derived from the drill id rather than accepted as a separate
+ * argument. That is deliberate: it makes "which scale" and "which cell" a single
+ * fact, so no caller can construct an instance whose label says blues while its
+ * cell id claims the major scale's star.
+ */
 export function makeInstance(options: {
   tonic: PitchClass;
   hand: Hand;
@@ -158,6 +272,7 @@ export function makeInstance(options: {
 }): DrillInstance {
   const tonic = pitchClassOf(options.tonic);
   const drillId = options.drillId ?? SCALE_RUNNER_ID;
+  const scaleType = scaleTypeFor(drillId);
 
   return {
     drillId,
@@ -166,8 +281,9 @@ export function makeInstance(options: {
     bpm: options.bpm,
     subdivision: options.subdivision,
     octaves: options.octaves ?? 1,
+    scaleType,
     cellId: cellId(drillId, tonic, options.hand),
-    label: describeInstance(tonic, options.hand, options.bpm, options.subdivision),
+    label: describeInstance(tonic, options.hand, options.bpm, options.subdivision, scaleType),
   };
 }
 
@@ -195,6 +311,11 @@ export function instanceFromChunk(chunk: ChunkDrillInstance): DrillInstance {
     // A chunk is a handful of notes carved out of one octave, whatever range it
     // was cut from. Matches `chunkSpec`'s own reasoning in `chunkTimeline`.
     octaves: 1,
+    // Chunks are cut out of a major scale, so this is a statement of fact rather
+    // than a default: `core/fingering/chunks` builds them from
+    // `scaleNotes(start, 'major', …)` and the crossings only exist because the
+    // major fingering prescribes them.
+    scaleType: scaleTypeFor(chunk.drillId),
     cellId: chunk.cellId,
     label: chunk.label,
     chunk: {
@@ -402,6 +523,9 @@ export function selectQuests(
         hand: parsed.hand,
         bpm,
         subdivision: 'quarter',
+        // Carried through, so a blues cell surfaced by the scheduler produces a
+        // blues quest rather than silently becoming a major-scale one.
+        drillId: parsed.drillId,
       }),
       reason:
         cell.attempts === 0

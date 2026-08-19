@@ -17,6 +17,9 @@ import { App } from './App';
 import { disposeServices, getServices } from '../game/services';
 import { useProfileStore } from '../game/profileStore';
 import { CURRENT_SCHEMA_VERSION, createProfile, type Profile } from '../core/profile/profile';
+import { cellId, type MasteryCell } from '../core/progression/mastery';
+import { SCALE_RUNNER_ID, STARTER_KEYS } from '../data/drills';
+import { skillTreeView } from '../data/skillTree';
 
 beforeEach(() => {
   // jsdom has no Web Audio, no Web MIDI and no canvas rendering context. The
@@ -70,6 +73,70 @@ function installStorage(profile: Profile): void {
         writeProfile: () => Promise.resolve(true),
       },
     },
+  });
+}
+
+/**
+ * A profile that has bronze in C, G and F major with both hands.
+ *
+ * Enough to open `foundation.threeKeys`, which is what the blues scale node sits
+ * behind. Deliberately *not* relaxed to make the node reachable from nothing: the
+ * blues scale is taught to a player who can already find their way around the
+ * starter keys, and a locked node that states its requirement is exactly what the
+ * tree is for.
+ */
+function withStarterKeysBronze(): Profile {
+  const base = createProfile(new Date().toISOString());
+  const cells: Record<string, MasteryCell> = {};
+
+  for (const tonic of STARTER_KEYS) {
+    for (const hand of ['right', 'left'] as const) {
+      const id = cellId(SCALE_RUNNER_ID, tonic, hand);
+      cells[id] = {
+        id,
+        tier: 'bronze',
+        meanComposite: 86,
+        attempts: 3,
+        lastPracticedDay: '2026-01-14',
+        bestBpm: 80,
+      };
+    }
+  }
+
+  return { ...base, cells };
+}
+
+/** Opens the skill tree and clicks a node's practice button. */
+async function startFromTree(nodeName: string): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByText('Daily Challenge')).toBeDefined();
+  });
+
+  await act(async () => {
+    screen.getByText('Skill tree').click();
+    await Promise.resolve();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByText(nodeName)).toBeDefined();
+  });
+
+  const start = screen
+    .getByText(nodeName)
+    .closest('.tree-node')
+    ?.querySelector<HTMLButtonElement>('.tree-start');
+
+  if (start === null || start === undefined) {
+    throw new Error(`the "${nodeName}" node has no start button, so it is not reachable`);
+  }
+
+  await act(async () => {
+    start.click();
+    await Promise.resolve();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByText('Ready?')).toBeDefined();
   });
 }
 
@@ -549,6 +616,64 @@ describe('App', () => {
       expect(state.preferredDeviceId).toBe('p145-usb');
       expect(state.selectedDeviceId).toBeNull();
     });
+  });
+
+  it('walks a player from the skill tree into the blues scale drill', async () => {
+    /*
+     * The same bar as the chunk drill: playable means a player can reach it, not
+     * that a unit test can call it. The blues intervals, the always-flat spelling
+     * rule and the null-fingering path had all been in `core/` and tested since
+     * the major scale was, behind a node marked `comingLater` that rendered as a
+     * grey tag. This walks the real route.
+     */
+    installStorage(withStarterKeysBronze());
+    render(<App />);
+    await startFromTree('Blues scale');
+
+    // The drill screen reports a blues scale, not a major one — the visible proof
+    // that the scale type survived the whole route into the timeline builder.
+    expect(screen.getByText(/blues · (Right|Left) hand/)).toBeDefined();
+  });
+
+  it('keeps the blues scale locked until the starter keys are open', () => {
+    // The node states a real requirement rather than being reachable from nothing.
+    // The blues scale is taught to a player who can find their way around C, G
+    // and F, and the tree's job is to say so.
+    const view = skillTreeView([], []);
+    expect(view.byId.get('blues.bluesScale')?.state).toBe('locked');
+    expect(view.byId.get('blues.bluesScale')?.startable).toBe(false);
+  });
+
+  it('says plainly that the blues scale has no prescribed fingering', async () => {
+    /*
+     * Hard rule 4 cuts both ways. Fingering is displayed where it is prescribed;
+     * where no fingering exists, the app must not imply one does — and must not
+     * leave the player looking at blank note blocks wondering what broke.
+     */
+    installStorage(withStarterKeysBronze());
+    render(<App />);
+    await startFromTree('Blues scale');
+
+    expect(screen.getByText(/no standard fingering for it/i)).toBeDefined();
+
+    const text = document.body.textContent;
+    // And it still never claims to see which finger was used.
+    expect(text).not.toMatch(/finger(ing)? (you|used|detected)/i);
+    expect(text).not.toMatch(/\bwrong\b|you failed/i);
+  });
+
+  it('spells the blues scale with flats on the drill screen', async () => {
+    // `spellingForKey` forces flats for blues whatever the tonic. A sharp here
+    // would contradict every chord symbol the material uses.
+    installStorage(withStarterKeysBronze());
+    render(<App />);
+    await startFromTree('Blues scale');
+
+    // The lane is cropped to the exercise, so the keyboard labels under it are the
+    // blues scale's own notes. None of them may be sharp-spelled.
+    const labels = [...document.querySelectorAll('.key-label')].map((el) => el.textContent);
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels.some((label) => label.includes('#'))).toBe(false);
   });
 
   it('never renders staff-notation language anywhere on the home screen', async () => {

@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { cellId, emptyCell, type MasteryCell } from '../core/progression/mastery';
-import { TEMPO_LADDER } from '../core/exercise/timeline';
+import { TEMPO_LADDER, buildTimeline, scaleExercise } from '../core/exercise/timeline';
+import { scaleNotesUpDown } from '../core/theory/scale';
+import { parseCellCoordinates } from '../core/stats/keyProgress';
 import type { PitchClass } from '../core/theory/pitch';
 import type { Hand } from '../core/fingering/fingering';
 import { CHUNK_DRILL_ID, chunkInstancesFor } from './chunkDrills';
 import {
   BACK_OFF_COMPOSITE,
+  BLUES_SCALE_ID,
   DRILLS,
   SCALE_RUNNER_ID,
   certifiesMastery,
   findDrill,
+  hasPrescribedFingering,
   instanceFromChunk,
+  scaleTypeFor,
   STARTER_KEYS,
   allCells,
   dailyChallenge,
@@ -98,6 +103,31 @@ describe('describeInstance', () => {
     expect(describeInstance(11, 'right', 80, 'quarter')).not.toContain('H');
   });
 
+  it('names the scale rather than assuming major', () => {
+    // This used to hard-code ' major', which would have mislabelled every blues
+    // drill as a major-scale one.
+    expect(describeInstance(0, 'right', 80, 'quarter', 'blues')).toContain('C blues');
+    expect(describeInstance(0, 'right', 80, 'quarter', 'blues')).not.toContain('major');
+  });
+
+  it('spells a blues key with flats whatever the tonic', () => {
+    /*
+     * `spellingForKey` forces flats for blues and minor pentatonic regardless of
+     * tonic, because that is how the flattened third, fifth and seventh are always
+     * named in the material. F# major is a sharp key; F# blues is `Gb blues`.
+     */
+    expect(describeInstance(6, 'right', 80, 'quarter')).toContain('F# major');
+    expect(describeInstance(6, 'right', 80, 'quarter', 'blues')).toContain('Gb blues');
+    expect(describeInstance(3, 'right', 80, 'quarter', 'blues')).toContain('Eb blues');
+    expect(describeInstance(10, 'right', 80, 'quarter', 'blues')).toContain('Bb blues');
+  });
+
+  it('never uses the Polish H in a blues label', () => {
+    const label = describeInstance(11, 'right', 80, 'quarter', 'blues');
+    expect(label).toContain('B blues');
+    expect(label).not.toMatch(/\bH\b/);
+  });
+
   it('names the hand and tempo', () => {
     const label = describeInstance(0, 'left', 90, 'eighth');
     expect(label).toContain('C major');
@@ -122,6 +152,193 @@ describe('makeInstance', () => {
     expect(
       makeInstance({ tonic: 0, hand: 'right', bpm: 80, subdivision: 'quarter' }).octaves
     ).toBe(1);
+  });
+
+  it('derives the scale type from the drill id', () => {
+    // Not accepted as a separate argument, so no caller can build an instance
+    // whose label says blues while its cell id claims the major scale's star.
+    expect(
+      makeInstance({ tonic: 0, hand: 'right', bpm: 80, subdivision: 'quarter' }).scaleType
+    ).toBe('major');
+    expect(
+      makeInstance({
+        tonic: 0,
+        hand: 'right',
+        bpm: 80,
+        subdivision: 'quarter',
+        drillId: BLUES_SCALE_ID,
+      }).scaleType
+    ).toBe('blues');
+  });
+
+  it('keeps the label and the cell id agreeing about the scale', () => {
+    const blues = makeInstance({
+      tonic: 3,
+      hand: 'left',
+      bpm: 80,
+      subdivision: 'quarter',
+      drillId: BLUES_SCALE_ID,
+    });
+    expect(blues.label).toContain('Eb blues');
+    expect(blues.cellId).toBe(cellId(BLUES_SCALE_ID, 3, 'left'));
+  });
+});
+
+describe('blues scale cell ids', () => {
+  /*
+   * The trap this whole design exists to avoid, asserted directly.
+   *
+   * A cell id is `drillId:tonic:hand` and two independent parsers depend on
+   * exactly three colon-separated parts — `parseCellId` here, which is lenient,
+   * and `core/stats/keyProgress.parseCellCoordinates`, which returns `null` for
+   * anything else. A null there silently drops the attempt from every stats chart
+   * with no error, so a fourth `scaleType` segment was never an option; and
+   * reusing `scaleRunner:0:right` for a C blues run would have awarded the C major
+   * star. A distinct drill id resolves both at once.
+   */
+  it('never collides with the major scale cell for the same key and hand', () => {
+    const major = makeInstance({ tonic: 0, hand: 'right', bpm: 80, subdivision: 'quarter' });
+    const blues = makeInstance({
+      tonic: 0,
+      hand: 'right',
+      bpm: 80,
+      subdivision: 'quarter',
+      drillId: BLUES_SCALE_ID,
+    });
+    expect(blues.cellId).not.toBe(major.cellId);
+  });
+
+  it('still has exactly three colon-separated parts', () => {
+    // The contract `parseCellCoordinates` enforces strictly.
+    const blues = makeInstance({
+      tonic: 6,
+      hand: 'left',
+      bpm: 80,
+      subdivision: 'quarter',
+      drillId: BLUES_SCALE_ID,
+    });
+    expect(blues.cellId.split(':')).toHaveLength(3);
+  });
+
+  it('survives the strict stats parser, so attempts reach the charts', () => {
+    /*
+     * The silent failure this guards. `parseCellCoordinates` returning null does
+     * not throw and does not warn — the attempt simply vanishes from the per-key
+     * charts and the session history. It has to be asserted, because nothing else
+     * would notice.
+     */
+    for (const tonic of [0, 3, 6, 10] as const) {
+      for (const hand of ['right', 'left'] as const) {
+        const instance = makeInstance({
+          tonic,
+          hand,
+          bpm: 80,
+          subdivision: 'quarter',
+          drillId: BLUES_SCALE_ID,
+        });
+        const parsed = parseCellCoordinates(instance.cellId);
+        expect(parsed).not.toBeNull();
+        expect(parsed?.drillId).toBe(BLUES_SCALE_ID);
+        expect(parsed?.tonic).toBe(tonic);
+        expect(parsed?.hand).toBe(hand);
+      }
+    }
+  });
+
+  it('round-trips through the lenient parser too', () => {
+    const blues = makeInstance({
+      tonic: 10,
+      hand: 'left',
+      bpm: 80,
+      subdivision: 'quarter',
+      drillId: BLUES_SCALE_ID,
+    });
+    const parsed = parseCellId(blues.cellId);
+    expect(parsed.drillId).toBe(BLUES_SCALE_ID);
+    expect(parsed.tonic).toBe(10);
+    expect(parsed.hand).toBe('left');
+  });
+
+  it('recovers the scale type from the drill segment alone', () => {
+    // Which is what makes three segments sufficient: nothing is lost by leaving
+    // the scale out of the id, because the drill id determines it.
+    expect(scaleTypeFor(parseCellId(cellId(BLUES_SCALE_ID, 0, 'right')).drillId)).toBe('blues');
+    expect(scaleTypeFor(parseCellId(cellId(SCALE_RUNNER_ID, 0, 'right')).drillId)).toBe('major');
+  });
+});
+
+describe('scaleTypeFor and hasPrescribedFingering', () => {
+  it('reports the shape each drill runs', () => {
+    expect(scaleTypeFor(SCALE_RUNNER_ID)).toBe('major');
+    expect(scaleTypeFor(BLUES_SCALE_ID)).toBe('blues');
+    // A chunk is carved out of a major scale, so this is a fact rather than a
+    // default: the crossings only exist because the major fingering prescribes them.
+    expect(scaleTypeFor(CHUNK_DRILL_ID)).toBe('major');
+  });
+
+  it('defaults an unknown drill to major', () => {
+    expect(scaleTypeFor('chordQuest')).toBe('major');
+  });
+
+  it('reports fingering only where the tables actually cover it', () => {
+    /*
+     * `core/fingering` covers the 12 major scales and nothing else, and
+     * `exerciseNotes` returns null fingers for every other shape rather than
+     * inventing numbers. This flag is how the UI knows to *say* so instead of
+     * rendering blank badges — hard rule 4 forbids implying a prescribed fingering
+     * as firmly as it forbids claiming to detect one.
+     */
+    expect(hasPrescribedFingering(SCALE_RUNNER_ID)).toBe(true);
+    expect(hasPrescribedFingering(CHUNK_DRILL_ID)).toBe(true);
+    expect(hasPrescribedFingering(BLUES_SCALE_ID)).toBe(false);
+  });
+});
+
+describe('the blues scale drill', () => {
+  it('produces a playable blues timeline', () => {
+    const instance = makeInstance({
+      tonic: 0,
+      hand: 'right',
+      bpm: 80,
+      subdivision: 'quarter',
+      drillId: BLUES_SCALE_ID,
+    });
+
+    const timeline = buildTimeline(
+      scaleExercise({
+        startNote: 60 + instance.tonic,
+        hand: instance.hand,
+        bpm: instance.bpm,
+        subdivision: instance.subdivision,
+        scaleType: instance.scaleType,
+        octaves: instance.octaves,
+        direction: 'upDown',
+      })
+    );
+
+    // C blues one octave up and back down: 7 notes ascending including the top
+    // tonic, then 6 more coming back without repeating it.
+    expect(timeline.notes.map((n) => n.note)).toEqual(scaleNotesUpDown(60, 'blues', 1));
+    // The flattened fifth is what makes it the blues scale rather than the minor
+    // pentatonic.
+    expect(timeline.notes.map((n) => n.note)).toContain(66);
+  });
+
+  it('prescribes no fingering and marks no crossings', () => {
+    // Not a gap: there is no standard fingering for the blues scale to prescribe,
+    // and the crossing markers exist only because the major fingering defines them.
+    const timeline = buildTimeline(
+      scaleExercise({
+        startNote: 60,
+        hand: 'right',
+        bpm: 80,
+        subdivision: 'quarter',
+        scaleType: 'blues',
+      })
+    );
+
+    expect(timeline.notes.every((n) => n.finger === null)).toBe(true);
+    expect(timeline.notes.every((n) => !n.isCrossing)).toBe(true);
   });
 });
 

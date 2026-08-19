@@ -32,6 +32,7 @@ import {
   unlockedKeys,
 } from '../../data/skillTree';
 import {
+  BLUES_SCALE_ID,
   SCALE_RUNNER_ID,
   instanceFromChunk,
   makeInstance,
@@ -238,11 +239,17 @@ function instanceForNode(
   const candidates = tonics.size > 0 ? [...tonics] : [...fallbackKeys];
   const keys = candidates.length > 0 ? candidates : [0];
 
+  // The drill this node's own requirements are stated against. Read from the
+  // requirement rather than assumed, so the blues node inspects blues cells: if
+  // it looked at `scaleRunner` cells it would pick its target key from the
+  // player's major-scale form and then start the drill that cannot fill them.
+  const drillId = drillIdForNode(node);
+
   let best: { cell: MasteryCell; tonic: number; hand: 'right' | 'left' } | null = null;
 
   for (const tonic of keys) {
     for (const hand of ['right', 'left'] as const) {
-      const id = cellId(SCALE_RUNNER_ID, tonic, hand);
+      const id = cellId(drillId, tonic, hand);
       const cell = cells[id] ?? emptyCell(id);
 
       // Weakest first: fewest stars, then lowest rolling mean.
@@ -253,7 +260,7 @@ function instanceForNode(
   }
 
   const target = best ?? {
-    cell: emptyCell(cellId(SCALE_RUNNER_ID, 0, 'right')),
+    cell: emptyCell(cellId(drillId, 0, 'right')),
     tonic: 0,
     hand: 'right' as const,
   };
@@ -285,11 +292,30 @@ function instanceForNode(
     hand: target.hand,
     bpm: suggestedBpm(target.cell),
     subdivision: 'quarter',
+    drillId,
   });
 }
 
 /** The one node backed by the chunk drill rather than by Scale Runner. */
 const CHUNK_NODE_ID = 'scales.chunkDrills';
+
+/**
+ * The drill a node's practice button should start.
+ *
+ * Taken from the node's own requirements, which name the drill their stars are
+ * counted in. A node with no stated drill falls back to Scale Runner, which is
+ * what the Foundation nodes mean: their requirements are empty because they are
+ * open from the start, and the scale is the thing to practise there.
+ */
+function drillIdForNode(node: SkillTreeNode): string {
+  for (const requirement of node.requirements) {
+    if (requirement.drillId !== null) return requirement.drillId;
+  }
+  return node.id === BLUES_NODE_ID ? BLUES_SCALE_ID : SCALE_RUNNER_ID;
+}
+
+/** The node backed by the blues scale drill. */
+const BLUES_NODE_ID = 'blues.bluesScale';
 
 const TIER_RANK: Readonly<Record<MasteryCell['tier'], number>> = {
   none: 0,

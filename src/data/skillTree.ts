@@ -8,11 +8,11 @@
  *
  * Two honesty rules are enforced by construction, not by discipline:
  *
- *  1. **Only Scale Runner exists.** Every node whose drill has not been built is
- *     marked `comingLater`, and the UI must render those as "coming later"
- *     rather than as buttons that look live and do nothing. The tests assert
- *     that no node claims to be playable through a drill that is not in
- *     `DRILLS`.
+ *  1. **A node is playable only if its drill is built.** Every node whose drill
+ *     has not been built is marked `comingLater`, and the UI must render those as
+ *     "coming later" rather than as buttons that look live and do nothing. The
+ *     tests assert that no node claims to be playable through a drill that is not
+ *     in `DRILLS`.
  *  2. **Nothing gates on XP.** Requirements are mastery-star requirements only,
  *     which is the plan's explicit design: the tree measures what you can play,
  *     the level measures how much you have played.
@@ -38,7 +38,7 @@ import {
 import type { MasteryCell } from '../core/progression/mastery';
 import { circleOfFifths } from '../core/theory/scale';
 import type { PitchClass } from '../core/theory/pitch';
-import { DRILLS, SCALE_RUNNER_ID, STARTER_KEYS, parseCellId } from './drills';
+import { BLUES_SCALE_ID, DRILLS, SCALE_RUNNER_ID, STARTER_KEYS, parseCellId } from './drills';
 
 export interface SkillBranch {
   readonly id: string;
@@ -88,6 +88,7 @@ export const SKILL_BRANCHES: readonly SkillBranch[] = [
 ] as const;
 
 const SCALE_RUNNER_LABEL = 'Scale Runner';
+const BLUES_SCALE_LABEL = 'Blues Scale';
 
 /** Sharp keys beyond the starters, in circle-of-fifths order: D, A, E, B. */
 const SHARP_KEYS: readonly PitchClass[] = [2, 9, 4, 11];
@@ -365,10 +366,41 @@ export const SKILL_TREE: readonly SkillTreeNode[] = [
     id: 'blues.bluesScale',
     branchId: 'blues',
     name: 'Blues scale',
-    summary: 'The blues scale in all keys — spelled with flats, as the material spells it.',
-    requires: ['blues.twelveBar'],
-    requirements: [],
-    availability: 'comingLater',
+    summary:
+      'The blues scale in C, G and F — spelled with flats, as the material spells it. No prescribed fingering: this one is played by ear and by shape.',
+    /*
+     * Moved off `blues.twelveBar` and off `comingLater`, and both moves need
+     * stating because they change what this branch claims.
+     *
+     * Off `comingLater`: the drill exists now. `core/theory/scale` has had the
+     * blues intervals and the always-flat spelling rule for as long as the major
+     * scale has, and `core/exercise/timeline` already returns null fingers and no
+     * crossings for a non-major shape. Nothing was missing but a drill id and a
+     * `scaleType` threaded through — the same shape of gap the chunk drill had.
+     *
+     * Off `blues.twelveBar`: that node needs Chord Quest, which does not exist, so
+     * gating the blues scale behind it would leave a *built and playable* drill
+     * permanently unreachable behind an unbuilt one. It now sits behind the
+     * starter keys instead, which is the honest prerequisite — the material
+     * teaches the blues scale to players who can find their way around C, G and
+     * F, not to players who have already mastered dominant sevenths.
+     *
+     * `blues.leftHand` keeps requiring this node, so the branch order downstream
+     * is unchanged.
+     */
+    requires: ['foundation.threeKeys'],
+    requirements: [
+      keysRequirement({
+        tier: 'bronze',
+        tonics: STARTER_KEYS,
+        drillId: BLUES_SCALE_ID,
+        drillLabel: BLUES_SCALE_LABEL,
+        // Blues cells, not major ones — a different drill id means a different
+        // set of cells, so bronze in C major does not open this.
+        scaleType: 'blues',
+      }),
+    ],
+    availability: 'playable',
   },
   {
     id: 'blues.leftHand',

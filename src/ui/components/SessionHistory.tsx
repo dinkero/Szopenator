@@ -17,7 +17,8 @@ import {
   type PracticeSession,
   type SessionAttemptView,
 } from '../../core/stats';
-import { keyContext, keyName } from '../../core/theory/scale';
+import { keyContext, keyLabel } from '../../core/theory/scale';
+import { scaleTypeFor } from '../../data/drills';
 
 export interface SessionHistoryProps {
   readonly sessions: readonly PracticeSession[];
@@ -121,17 +122,24 @@ function AttemptRow({ attempt }: { attempt: SessionAttemptView }): React.JSX.Ele
 }
 
 /**
- * Human label for a cell id: key, hand and drill.
+ * Human label for a cell id: key, scale, hand.
  *
- * The key name comes through `keyContext`, so the spelling is correct for the
- * key — `Bb`, never `A#`. An unparseable id falls back to the raw string rather
- * than to a fabricated key, which would misreport what the player practised.
+ * The name comes through `keyContext`, so the spelling is correct for the key —
+ * `Bb`, never `A#` — and the scale word comes from the same context, so a blues
+ * attempt reads `Eb blues` rather than being silently relabelled as a major
+ * scale it was not. The scale is recovered from the cell id's *drill* segment,
+ * which is exactly why the blues drill has an id of its own instead of a fourth
+ * segment: three parts still parse, and three parts still fully identify what
+ * was played.
+ *
+ * An unparseable id falls back to the raw string rather than to a fabricated key,
+ * which would misreport what the player practised.
  */
 function describeCell(cellId: string): string {
   const coordinates = parseCellCoordinates(cellId);
   if (coordinates === null) return cellId;
 
-  const key = keyName(keyContext(coordinates.tonic, 'major'));
+  const scale = keyLabel(keyContext(coordinates.tonic, scaleTypeFor(coordinates.drillId)));
   const hand = coordinates.hand === 'right' ? 'RH' : 'LH';
-  return `${key} major · ${hand}`;
+  return `${scale} · ${hand}`;
 }

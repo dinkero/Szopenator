@@ -743,6 +743,11 @@ function buildTimelineFor(instance: DrillInstance, countOffBeats: number): NoteT
       hand: instance.hand,
       bpm: instance.bpm,
       subdivision: instance.subdivision,
+      // The one line that makes a blues drill playable. `exerciseNotes` already
+      // handles every non-major shape correctly — it returns null fingers and no
+      // crossings rather than fabricating a fingering the tables do not cover —
+      // so nothing below this needs to change.
+      scaleType: instance.scaleType,
       octaves: instance.octaves,
       direction: 'upDown',
       countOffBeats,

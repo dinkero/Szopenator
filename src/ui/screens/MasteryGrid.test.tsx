@@ -17,7 +17,10 @@ import { MasteryGridScreen, SKILL_COLUMNS } from './MasteryGrid';
 import { useProfileStore } from '../../game/profileStore';
 import { createProfile, type Profile } from '../../core/profile/profile';
 import { cellId, type MasteryCell, type MasteryTier } from '../../core/progression/mastery';
-import { SCALE_RUNNER_ID } from '../../data/drills';
+import { BLUES_SCALE_ID, SCALE_RUNNER_ID, type DrillInstance } from '../../data/drills';
+
+const BUILT_COLUMNS = SKILL_COLUMNS.filter((column) => column.built);
+const UNBUILT_COLUMNS = SKILL_COLUMNS.filter((column) => !column.built);
 
 const NOW = '2026-01-15T10:00:00.000Z';
 
@@ -149,10 +152,11 @@ describe('MasteryGrid tiers', () => {
   });
 
   it('glows every incomplete cell', () => {
-    // Plan §6: incomplete cells glow faintly.
+    // Plan §6: incomplete cells glow faintly. Counted over the built columns,
+    // since only those have cells that can ever fill.
     const { container } = renderGrid();
-    const scaleRunnerCells = 12 * 2;
-    expect(container.querySelectorAll('.mastery-cell-incomplete')).toHaveLength(scaleRunnerCells);
+    const builtCells = BUILT_COLUMNS.length * 12 * 2;
+    expect(container.querySelectorAll('.mastery-cell-incomplete')).toHaveLength(builtCells);
   });
 
   it('stops glowing a gold cell', () => {
@@ -234,25 +238,88 @@ describe('MasteryGrid one-tap start', () => {
 });
 
 describe('MasteryGrid honesty about unbuilt drills', () => {
+  /*
+   * These counts used to be written against "one built column", which was true
+   * while Scale Runner was the only certifying drill. The blues scale is now a
+   * second one, and it earns a column for the same reason Scale Runner has one: it
+   * has cells of its own that a pass can genuinely fill.
+   *
+   * Derived from `SKILL_COLUMNS.built` rather than restated as literals, so the
+   * property under test is "unbuilt columns are inert and uncounted" rather than
+   * "there are exactly five of them".
+   */
   it('marks skills whose drills do not exist as coming later', () => {
     renderGrid();
-    expect(screen.getAllByText('Coming later')).toHaveLength(SKILL_COLUMNS.length - 1);
+    expect(screen.getAllByText('Coming later')).toHaveLength(UNBUILT_COLUMNS.length);
   });
 
   it('never makes an unbuilt cell clickable', () => {
     const { container } = renderGrid();
     const unbuilt = container.querySelectorAll('td.tier-unbuilt');
 
-    expect(unbuilt.length).toBe(12 * (SKILL_COLUMNS.length - 1) * 2);
+    expect(unbuilt.length).toBe(12 * UNBUILT_COLUMNS.length * 2);
     for (const td of unbuilt) {
       expect(td.querySelector('button')).toBeNull();
     }
   });
 
-  it('counts only the built drill in its totals', () => {
+  it('counts only the built drills in its totals', () => {
     // Counting cells for drills that do not exist would report the player as
     // further behind than they are.
     renderGrid();
-    expect(screen.getByText(/24 to go/)).toBeDefined();
+    expect(screen.getByText(new RegExp(`${BUILT_COLUMNS.length * 24} to go`))).toBeDefined();
+  });
+});
+
+describe('MasteryGrid blues column', () => {
+  /*
+   * The blues scale is a *separate skill*, not a variation on the major scale, and
+   * this column is where the player sees that. The cells are addressed
+   * `bluesScale:tonic:hand` rather than `scaleRunner:tonic:hand`, which is what
+   * stops a blues pass from awarding the major scale's star and — because ghost
+   * replay reads the personal-best record keyed by cell — from replacing the major
+   * scale's ghost with a blues run.
+   */
+  it('gives the blues scale a real column', () => {
+    renderGrid();
+    expect(screen.getByText('Blues Scale')).toBeDefined();
+  });
+
+  it('starts the blues drill from a blues cell', () => {
+    const { onStartDrill } = renderGrid();
+    screen.getByRole('button', { name: /Start C blues, right hand/ }).click();
+
+    const instance = onStartDrill.mock.calls[0]?.[0] as DrillInstance | undefined;
+    expect(instance?.drillId).toBe(BLUES_SCALE_ID);
+    expect(instance?.scaleType).toBe('blues');
+    expect(instance?.cellId).toBe(cellId(BLUES_SCALE_ID, 0, 'right'));
+  });
+
+  it('keeps blues cells separate from Scale Runner cells', () => {
+    // A gold star in C major must leave the C blues cell untouched.
+    setProfile(withCells([cell(0, 'right', 'gold')]));
+    const { container } = renderGrid();
+
+    expect(container.querySelectorAll('td.tier-gold')).toHaveLength(1);
+  });
+
+  it('spells the blues keys with flats', () => {
+    /*
+     * `spellingForKey` forces flats for blues whatever the tonic, because that is
+     * how the flattened third, fifth and seventh are always named in the material.
+     * So pitch class 6 is `F#` in the Scale Runner column and `Gb` in this one, and
+     * both are right for their own context.
+     */
+    renderGrid();
+    expect(screen.getByRole('button', { name: /Start Eb blues, right hand/ })).toBeDefined();
+    expect(screen.getByRole('button', { name: /Start Gb blues, left hand/ })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Start D# blues/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Start F# blues/ })).toBeNull();
+  });
+
+  it('never uses the Polish H in a blues label', () => {
+    renderGrid();
+    expect(screen.getByRole('button', { name: /Start B blues, right hand/ })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Start H blues/ })).toBeNull();
   });
 });

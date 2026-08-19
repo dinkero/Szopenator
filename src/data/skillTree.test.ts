@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { circleOfFifths } from '../core/theory/scale';
 import { cellId, type MasteryCell, type MasteryTier } from '../core/progression/mastery';
-import { SCALE_RUNNER_ID, STARTER_KEYS, certifiesMastery } from './drills';
+import { BLUES_SCALE_ID, SCALE_RUNNER_ID, STARTER_KEYS, certifiesMastery } from './drills';
 import { CHUNK_DRILL_ID } from './chunkDrills';
 import {
   FLAT_KEYS,
@@ -108,21 +108,22 @@ describe('tree structure', () => {
 
 describe('honesty about drills that do not exist', () => {
   /*
-   * These two assertions used to read `[SCALE_RUNNER_ID]` exactly, and they were
-   * right to: for the whole of Phase 1 that was the truth. The chunk drill has
-   * now been wired up — its timeline is an ordinary `NoteTimeline`, so it runs
-   * through the same lane, session and scorer — so the truth has changed and the
-   * assertions change with it.
+   * These assertions used to read `[SCALE_RUNNER_ID]` exactly, then gained the
+   * chunk drill, and now gain the blues scale. Each change was the truth changing,
+   * not the test being relaxed: the blues drill runs the same timeline through the
+   * same lane, session and scorer as the other two, differing only in the scale
+   * shape on it.
    *
-   * Updated deliberately, not relaxed. The point of the original test was "no
-   * node may claim a drill that does not exist", and that property is asserted
-   * more strongly below than it was before: every built drill must be named, and
-   * every playable node's requirements must resolve to one of them.
+   * The property the original test protected — "no node may claim a drill that
+   * does not exist" — is asserted below and is stronger than the literal list:
+   * every playable node's requirements must resolve to a built drill.
    */
-  it('ships Scale Runner and the chunk drill, and nothing else', () => {
+  it('ships Scale Runner, the blues scale and the chunk drill, and nothing else', () => {
     // If this fails a new drill has landed, and the availability flags below need
     // revisiting rather than the test being relaxed.
-    expect([...builtDrillIds()].sort()).toEqual([CHUNK_DRILL_ID, SCALE_RUNNER_ID].sort());
+    expect([...builtDrillIds()].sort()).toEqual(
+      [BLUES_SCALE_ID, CHUNK_DRILL_ID, SCALE_RUNNER_ID].sort()
+    );
   });
 
   it('never marks a node playable unless a built drill can actually fill it', () => {
@@ -143,8 +144,14 @@ describe('honesty about drills that do not exist', () => {
      * it certified, one easy pass would award the whole scale a bronze star, a
      * `bestBpm` and a personal best — and because ghost replay is keyed off that
      * record, the scale's ghost would become a chunk loop.
+     *
+     * The blues scale certifies, and the reason is the mirror image: it is a whole
+     * scale up and back down, graded by the same `scoreAttempt` against the same
+     * windows, on cells of its own. Nothing it writes can touch a major-scale
+     * star, a major-scale best, or a major-scale ghost.
      */
     expect(certifiesMastery(SCALE_RUNNER_ID)).toBe(true);
+    expect(certifiesMastery(BLUES_SCALE_ID)).toBe(true);
     expect(certifiesMastery(CHUNK_DRILL_ID)).toBe(false);
   });
 
@@ -155,12 +162,65 @@ describe('honesty about drills that do not exist', () => {
     expect(certifiesMastery('')).toBe(false);
   });
 
-  it('marks every harmony, blues, songcraft and ear node as coming later', () => {
+  /*
+   * This used to assert that *every* harmony, blues, songcraft and ear node was
+   * `comingLater`, and the exception below is a deliberate change to what the tree
+   * claims, not a way to make the assertion pass.
+   *
+   * The rule the original test enforced is that a node may not read as playable
+   * unless its drill exists. `blues.bluesScale` now has one: `bluesScale` is in
+   * `DRILLS`, it certifies, and it plays through the same session and lane as the
+   * Scale Runner. Keeping it `comingLater` would have been the dishonest state —
+   * a built, tested, star-awarding drill rendered as a grey box.
+   *
+   * The rule is therefore restated as the property rather than as a branch
+   * whitelist, which is strictly stronger: no node anywhere may be playable
+   * without a built drill, and every remaining node in those four branches must
+   * still say `comingLater`.
+   */
+  it('never marks a node playable without a built drill behind it', () => {
+    const built = builtDrillIds();
+    for (const node of SKILL_TREE) {
+      if (node.availability !== 'playable') continue;
+      const drillIds = node.requirements
+        .map((requirement) => requirement.drillId)
+        .filter((id): id is string => id !== null);
+      for (const id of drillIds) expect(built.has(id)).toBe(true);
+    }
+  });
+
+  it('marks every harmony, songcraft and ear node as coming later', () => {
     // Those branches need drills 2–6, which are gated behind Scale Runner
     // feeling great on real hardware.
     for (const node of SKILL_TREE) {
-      if (['harmony', 'blues', 'songcraft', 'ear'].includes(node.branchId)) {
+      if (['harmony', 'songcraft', 'ear'].includes(node.branchId)) {
         expect(node.availability).toBe('comingLater');
+      }
+    }
+  });
+
+  it('marks the blues scale playable and the rest of its branch as coming later', () => {
+    // Exactly one node in the blues branch has a drill. The others need the 12-bar
+    // backing and the improvisation scorer, neither of which exists.
+    const blues = SKILL_TREE.filter((node) => node.branchId === 'blues');
+    const playable = blues.filter((node) => node.availability === 'playable');
+
+    expect(playable.map((node) => node.id)).toEqual(['blues.bluesScale']);
+    expect(blues.length).toBeGreaterThan(1);
+  });
+
+  it('never leaves a playable node gated behind an unbuilt one', () => {
+    /*
+     * The trap that put the blues scale out of reach in the first place: it
+     * required `blues.twelveBar`, which needs Chord Quest. A playable drill behind
+     * an unbuildable prerequisite is unreachable forever, which is worse than
+     * being marked "coming later" — it looks live and cannot be opened.
+     */
+    const byId = new Map(SKILL_TREE.map((node) => [node.id, node]));
+    for (const node of SKILL_TREE) {
+      if (node.availability !== 'playable') continue;
+      for (const required of node.requires) {
+        expect(byId.get(required)?.availability).toBe('playable');
       }
     }
   });
@@ -229,6 +289,65 @@ describe('requirements', () => {
     expect(summary).toContain('Bb major');
     expect(summary).toContain('Eb major');
     expect(summary).not.toContain('A# major');
+  });
+
+  it('names the blues requirement as blues, not as a major scale', () => {
+    // Otherwise the node would ask for "C major" while counting blues cells, and
+    // the player would earn the star for the wrong drill.
+    const summary = skillTreeView([], []).byId.get('blues.bluesScale')?.requirementSummary ?? '';
+    expect(summary).toContain('C blues');
+    expect(summary).not.toContain('C major');
+  });
+});
+
+describe('the blues scale node', () => {
+  /** Bronze in both hands for a list of keys, on the blues drill's own cells. */
+  function bluesBronzeIn(tonics: readonly number[]): MasteryCell[] {
+    return tonics.flatMap((tonic) =>
+      (['right', 'left'] as const).map((hand) => ({
+        id: cellId(BLUES_SCALE_ID, tonic, hand),
+        tier: 'bronze',
+        meanComposite: 88,
+        attempts: 3,
+        lastPracticedDay: '2026-01-15',
+        bestBpm: 80,
+      }))
+    );
+  }
+
+  it('is available once the starter keys are open', () => {
+    const view = skillTreeView(bronzeIn(STARTER_KEYS), []);
+    expect(view.byId.get('blues.bluesScale')?.state).not.toBe('locked');
+  });
+
+  it('is startable, so the drill behind it is reachable', () => {
+    const view = skillTreeView(bronzeIn(STARTER_KEYS), []);
+    expect(view.byId.get('blues.bluesScale')?.startable).toBe(true);
+  });
+
+  it('does not open from major-scale stars', () => {
+    /*
+     * The core of why the blues drill has its own drill id. If blues runs reused
+     * `scaleRunner:0:right`, gold in C major would open the blues node — and a
+     * blues pass would have awarded C major's star on the way. The two skills are
+     * separate cells precisely so neither can be earned by playing the other.
+     */
+    const everyMajorKeyGold = circleOfFifths().flatMap((tonic) => [
+      cell(tonic, 'right', 'gold'),
+      cell(tonic, 'left', 'gold'),
+    ]);
+    const view = skillTreeView(everyMajorKeyGold, []);
+    expect(view.byId.get('blues.bluesScale')?.state).toBe('available');
+  });
+
+  it('opens on blues stars in the starter keys', () => {
+    const view = skillTreeView([...bronzeIn(STARTER_KEYS), ...bluesBronzeIn(STARTER_KEYS)], []);
+    expect(view.byId.get('blues.bluesScale')?.state).toBe('unlocked');
+  });
+
+  it('still gates the rest of the blues branch behind it', () => {
+    const view = skillTreeView([], []);
+    expect(view.byId.get('blues.leftHand')?.state).toBe('locked');
   });
 });
 

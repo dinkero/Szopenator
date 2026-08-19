@@ -23,7 +23,8 @@ import { AttemptRecorder } from '../midi/recorder';
 import { closeDanglingNotes, writeSmf } from '../midi/smf';
 import { readSmf } from '../midi/smfRead';
 import { toGhostNotes } from '../core/ghost/ghost';
-import { makeInstance, rungIndexFor } from '../data/drills';
+import { scaleNotesUpDown } from '../core/theory/scale';
+import { BLUES_SCALE_ID, makeInstance, rungIndexFor } from '../data/drills';
 
 /** Stub event target so the virtual keyboard can be driven synthetically. */
 class StubTarget implements EventTarget {
@@ -438,5 +439,152 @@ describe('full drill loop via the virtual keyboard', () => {
       expect(smf).not.toBeNull();
       expect(() => toGhostNotes(smf?.events ?? [])).not.toThrow();
     });
+  });
+});
+
+/**
+ * The same vertical slice, on a blues scale.
+ *
+ * The point is that *nothing below the timeline changes*. The lane, the live
+ * scorer, `scoreAttempt`, the recorder and the SMF writer are all identical; only
+ * the notes on the timeline differ. That is the whole claim being made by
+ * threading `scaleType` through rather than building a second pipeline, and it is
+ * worth asserting directly rather than inferring from the major-scale run above.
+ */
+describe('the blues scale runs the same loop', () => {
+  const instance = makeInstance({
+    tonic: 0,
+    hand: 'right',
+    bpm: 60,
+    subdivision: 'quarter',
+    drillId: BLUES_SCALE_ID,
+  });
+
+  const timeline = buildTimeline(
+    scaleExercise({
+      startNote: 60 + instance.tonic,
+      hand: instance.hand,
+      bpm: instance.bpm,
+      subdivision: instance.subdivision,
+      scaleType: instance.scaleType,
+      direction: 'upDown',
+      countOffBeats: 4,
+    })
+  );
+
+  let clock = 0;
+  let bus: InputBus;
+  let keyboard: VirtualKeyboard;
+  let recorder: AttemptRecorder;
+  let scorer: LiveScorer;
+  let target: StubTarget;
+
+  beforeEach(() => {
+    clock = 0;
+    bus = new InputBus({ clock: () => clock });
+    keyboard = new VirtualKeyboard({ bus, baseNote: 60 });
+    recorder = new AttemptRecorder(bus);
+    scorer = new LiveScorer(timeline);
+    target = new StubTarget();
+    keyboard.attach(target);
+
+    bus.subscribe(({ event }) => {
+      scorer.handleEvent(event);
+    });
+  });
+
+  function playPerfectly(): void {
+    for (const note of timeline.notes) {
+      clock = note.timeMs;
+      const code = codeForNote(note.note, keyboard.getBaseNote());
+      target.fire('keydown', keyEvent(code));
+      clock = note.timeMs + 200;
+      target.fire('keyup', keyEvent(code));
+    }
+  }
+
+  it('puts the blues scale on the timeline, flattened fifth included', () => {
+    expect(timeline.notes.map((n) => n.note)).toEqual(scaleNotesUpDown(60, 'blues', 1));
+    // Gb, the blue note. Its absence would make this a minor pentatonic run.
+    expect(timeline.notes.map((n) => n.note)).toContain(66);
+  });
+
+  it('prescribes no fingering, rather than inventing one', () => {
+    // `core/fingering` covers the 12 major scales only. Hard rule 4 forbids
+    // filling the gap with plausible-looking numbers.
+    expect(timeline.notes.every((n) => n.finger === null)).toBe(true);
+    expect(timeline.notes.every((n) => !n.isCrossing)).toBe(true);
+  });
+
+  it('grades a clean blues pass S through the unchanged scorer', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    recorder.stop();
+    bus.endAttempt();
+
+    const result = scoreAttempt(timeline, recorder.captured());
+
+    expect(result.accuracy).toBe(100);
+    expect(result.counts.miss).toBe(0);
+    expect(result.grade).toBe('S');
+  });
+
+  it('keeps the live counters agreeing with the final score', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    scorer.finish();
+    recorder.stop();
+
+    const final = scoreAttempt(timeline, recorder.captured());
+    expect(scorer.getState().hitCount).toBe(timeline.notes.length);
+    expect(scorer.getState().maxCombo).toBe(final.maxCombo);
+  });
+
+  it('writes the attempt to its own mastery cell, not the major scale one', () => {
+    /*
+     * The failure this guards is silent in both directions. A blues run filed
+     * under `scaleRunner:0:right` would award C major's star, inflate its rolling
+     * mean and — because ghost replay is keyed off the personal-best record for a
+     * cell — replace C major's ghost with a blues run.
+     */
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    recorder.stop();
+
+    const result = scoreAttempt(timeline, recorder.captured());
+    const cell = recordAttempt(
+      emptyCell(instance.cellId),
+      {
+        grade: result.grade,
+        bpm: instance.bpm,
+        composite: result.composite,
+        evenness: result.evenness.score,
+      },
+      '2026-01-15'
+    );
+
+    expect(cell.id).toBe(instance.cellId);
+    expect(cell.id).not.toBe(
+      makeInstance({ tonic: 0, hand: 'right', bpm: 60, subdivision: 'quarter' }).cellId
+    );
+    expect(cell.tier).not.toBe('none');
+  });
+
+  it('archives and replays exactly as the major scale does', () => {
+    recorder.start();
+    bus.startAttempt(0);
+    playPerfectly();
+    recorder.stop();
+
+    const bytes = writeSmf(closeDanglingNotes(recorder.captured(), timeline.totalMs), {
+      bpm: instance.bpm,
+      trackName: instance.label,
+    });
+    const ghost = toGhostNotes(readSmf(bytes)?.events ?? []);
+
+    expect(ghost.notes.map((n) => n.note)).toEqual(timeline.notes.map((n) => n.note));
   });
 });
