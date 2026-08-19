@@ -16,10 +16,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   connectionLabel,
   isConnectionHealthy,
+  preferredDeviceMissing,
   type MidiEngineState,
 } from '../../midi/MidiEngine';
 import { formatMidiBytes, type RawMidiMessage } from '../../midi/parse';
 import { getServices } from '../../game/services';
+import { useProfileStore } from '../../game/profileStore';
 
 export interface MidiChipProps {
   readonly onOpenPanel: () => void;
@@ -55,9 +57,23 @@ export interface MidiPanelProps {
 
 export function MidiPanel({ open, onClose }: MidiPanelProps): React.JSX.Element | null {
   const services = getServices();
+  const updateSettings = useProfileStore((s) => s.updateSettings);
   const [state, setState] = useState<MidiEngineState | null>(null);
   const [messages, setMessages] = useState<readonly RawMidiMessage[]>([]);
   const [monitoring, setMonitoring] = useState(false);
+
+  /*
+   * Picking a device does two things, and both are needed.
+   *
+   * `selectDevice` retargets the live port handlers so the change is audible on
+   * the very next note. The profile write is what makes it survive a restart —
+   * without it the player re-picks their piano every single session, which is
+   * exactly the friction the persistent chip exists to remove.
+   */
+  const chooseDevice = (deviceId: string | null): void => {
+    services.midi.selectDevice(deviceId);
+    updateSettings({ preferredMidiDeviceId: deviceId });
+  };
 
   useEffect(() => {
     return services.midi.subscribe(setState);
@@ -125,6 +141,14 @@ export function MidiPanel({ open, onClose }: MidiPanelProps): React.JSX.Element 
 
         <section className="midi-section">
           <h3>Input device</h3>
+          {state !== null && preferredDeviceMissing(state) && (
+            // The choice is remembered, not lost. Saying so is the difference
+            // between "my piano is unplugged" and "this app forgot my piano".
+            <p className="dim">
+              Your usual input is not plugged in right now, so everything is being listened to.
+              Your choice is remembered and will be picked up again as soon as it appears.
+            </p>
+          )}
           {devices.length === 0 ? (
             <p className="dim">
               No MIDI inputs found. The on-screen keyboard below plays everything, so you can
@@ -136,9 +160,14 @@ export function MidiPanel({ open, onClose }: MidiPanelProps): React.JSX.Element 
                 <input
                   type="radio"
                   name="midi-device"
-                  checked={state?.selectedDeviceId === null}
+                  /* Checked against the *preference*, not the effective
+                     selection: while a chosen piano is unplugged the engine
+                     listens to everything, and showing "All inputs" as the
+                     player's pick would make the next render lie about a choice
+                     that is still being held for them. */
+                  checked={state?.preferredDeviceId === null}
                   onChange={() => {
-                    services.midi.selectDevice(null);
+                    chooseDevice(null);
                   }}
                 />
                 <span>All inputs</span>
@@ -148,9 +177,9 @@ export function MidiPanel({ open, onClose }: MidiPanelProps): React.JSX.Element 
                   <input
                     type="radio"
                     name="midi-device"
-                    checked={state?.selectedDeviceId === device.id}
+                    checked={state?.preferredDeviceId === device.id}
                     onChange={() => {
-                      services.midi.selectDevice(device.id);
+                      chooseDevice(device.id);
                     }}
                   />
                   <span>

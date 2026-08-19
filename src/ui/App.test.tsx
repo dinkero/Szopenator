@@ -14,9 +14,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { App } from './App';
-import { disposeServices } from '../game/services';
+import { disposeServices, getServices } from '../game/services';
 import { useProfileStore } from '../game/profileStore';
-import { CURRENT_SCHEMA_VERSION, createProfile } from '../core/profile/profile';
+import { CURRENT_SCHEMA_VERSION, createProfile, type Profile } from '../core/profile/profile';
 
 beforeEach(() => {
   // jsdom has no Web Audio, no Web MIDI and no canvas rendering context. The
@@ -51,8 +51,54 @@ afterEach(() => {
     loadNotice: null,
     decayOnLoad: null,
   });
+  // Both are installed per-test by the MIDI restore cases; leaving either in
+  // place would give every later test a storage bridge or a Web MIDI stub it did
+  // not ask for.
+  Reflect.deleteProperty(window, 'szopenator');
+  Reflect.deleteProperty(navigator, 'requestMIDIAccess');
   vi.unstubAllGlobals();
 });
+
+/** Installs a preload storage bridge serving one profile. */
+function installStorage(profile: Profile): void {
+  Object.defineProperty(window, 'szopenator', {
+    configurable: true,
+    writable: true,
+    value: {
+      storage: {
+        readProfile: () => Promise.resolve(profile),
+        writeProfile: () => Promise.resolve(true),
+      },
+    },
+  });
+}
+
+/** Installs a stub Web MIDI implementation exposing one named port. */
+function installMidiPort(id: string, name: string): void {
+  const port = {
+    id,
+    name,
+    manufacturer: 'Yamaha',
+    state: 'connected',
+    connection: 'closed',
+    onmidimessage: null,
+    open: () => Promise.resolve(),
+  };
+
+  Object.defineProperty(navigator, 'requestMIDIAccess', {
+    configurable: true,
+    writable: true,
+    value: () =>
+      Promise.resolve({
+        onstatechange: null,
+        inputs: {
+          forEach: (callback: (input: MIDIInput) => void) => {
+            callback(port as unknown as MIDIInput);
+          },
+        },
+      }),
+  });
+}
 
 describe('App', () => {
   it('mounts without throwing', () => {
@@ -453,6 +499,56 @@ describe('App', () => {
     expect(text).not.toMatch(/we (saw|detected)/i);
     // And the copy still coaches rather than shames.
     expect(text).not.toMatch(/\bwrong\b|you failed/i);
+  });
+
+  it('restores the stored MIDI device choice on boot', async () => {
+    /*
+     * The gap this closes: the picker only ever mutated engine state, so a player
+     * who chose their P-145 among several ports re-chose it on every launch. Boot
+     * now re-applies the stored id, and it must do so without depending on
+     * whether the profile or the MIDI permission resolved first.
+     */
+    installMidiPort('p145-usb', 'Digital Piano');
+    installStorage({
+      ...createProfile(new Date().toISOString()),
+      settings: {
+        ...createProfile(new Date().toISOString()).settings,
+        preferredMidiDeviceId: 'p145-usb',
+      },
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await waitFor(() => {
+      expect(getServices().midi.getState().selectedDeviceId).toBe('p145-usb');
+    });
+  });
+
+  it('falls back to all inputs when the stored device is not attached', async () => {
+    // The choice is kept, but nothing may leave the app listening to a port that
+    // is not there — that is silence, and silence reads as a broken app.
+    installMidiPort('mini-usb', 'Arturia MiniLab');
+    installStorage({
+      ...createProfile(new Date().toISOString()),
+      settings: {
+        ...createProfile(new Date().toISOString()).settings,
+        preferredMidiDeviceId: 'p145-usb',
+      },
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText('Daily Challenge')).toBeDefined();
+    });
+
+    await waitFor(() => {
+      const state = getServices().midi.getState();
+      expect(state.preferredDeviceId).toBe('p145-usb');
+      expect(state.selectedDeviceId).toBeNull();
+    });
   });
 
   it('never renders staff-notation language anywhere on the home screen', async () => {

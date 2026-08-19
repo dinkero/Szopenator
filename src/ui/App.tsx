@@ -44,6 +44,7 @@ export function App(): React.JSX.Element {
   const [screen, setScreen] = useState<Screen>({ name: 'home' });
   const load = useProfileStore((s) => s.load);
   const loaded = useProfileStore((s) => s.loaded);
+  const preferredMidiDeviceId = useProfileStore((s) => s.profile.settings.preferredMidiDeviceId);
 
   useEffect(() => {
     void load();
@@ -54,6 +55,22 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     void getServices().midi.connect();
   }, []);
+
+  /*
+   * Re-apply the stored device choice once the profile is on hand.
+   *
+   * Deliberately not chained onto `connect()`: the two arrive in either order.
+   * The profile is read over the preload bridge and MIDI access is a permission
+   * request, so whichever resolves second must still produce the right result.
+   * `restorePreferredDevice` records the preference and `refreshDevices`
+   * re-resolves it against the live port list on every enumeration, so this
+   * effect is safe before enumeration, after it, and after a hot-plug — and it
+   * yields to a choice the player has already made by hand this session.
+   */
+  useEffect(() => {
+    if (!loaded) return;
+    getServices().midi.restorePreferredDevice(preferredMidiDeviceId);
+  }, [loaded, preferredMidiDeviceId]);
 
   return (
     <>

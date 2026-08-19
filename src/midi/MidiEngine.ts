@@ -50,8 +50,23 @@ export interface MidiEngineState {
    * Defaulting to all inputs matters: a piano can enumerate several ports and
    * only one of them carries keys, so listening to everything means the app
    * works before the player has touched the picker.
+   *
+   * This is the *effective* selection, which is not the same thing as the
+   * player's choice: see `preferredDeviceId`.
    */
   readonly selectedDeviceId: string | null;
+  /**
+   * The port the player asked for, whether or not it is currently plugged in.
+   *
+   * Kept separately from `selectedDeviceId` because the two answer different
+   * questions. "Which port am I listening to right now" has to fall back to all
+   * inputs when the chosen piano is absent, or the app would sit in silence
+   * looking broken. "Which port does this player want" must survive that
+   * absence, otherwise unplugging the P-145 for one session would quietly erase
+   * a choice the player made deliberately — and the profile would then persist
+   * the erasure.
+   */
+  readonly preferredDeviceId: string | null;
   /** Set when `status` is `error` or `denied`. */
   readonly error: string | null;
 }
@@ -89,8 +104,19 @@ export class MidiEngine {
     status: 'idle',
     devices: [],
     selectedDeviceId: null,
+    preferredDeviceId: null,
     error: null,
   };
+
+  /**
+   * Whether the player has picked a device in *this* session.
+   *
+   * The stored preference arrives asynchronously — the profile is read over the
+   * preload bridge while the app is already running — so it can land after a
+   * player has opened the MIDI panel and chosen a port by hand. Restoring on top
+   * of that would overrule a choice made a second ago with one made last week.
+   */
+  private explicitChoice = false;
 
   constructor(options: MidiEngineOptions) {
     this.bus = options.bus;
@@ -177,12 +203,60 @@ export class MidiEngine {
    *
    * Any notes held on the previously selected device are released, otherwise
    * switching devices mid-phrase leaves keys stuck lit on the diagram.
+   *
+   * This is the player's own choice, so it wins over any preference restored
+   * from the profile afterwards.
    */
   selectDevice(deviceId: string | null): void {
-    if (deviceId === this.state.selectedDeviceId) return;
-    this.bus.releaseAll();
-    this.setState({ selectedDeviceId: deviceId });
-    this.attachHandlers();
+    this.explicitChoice = true;
+    this.setPreference(deviceId);
+  }
+
+  /**
+   * Re-applies a device preference loaded from the profile.
+   *
+   * Separate from `selectDevice` in two ways that both matter. It does not count
+   * as an in-session choice, so a player who opened the picker before the
+   * profile finished loading keeps what they just picked. And a preferred port
+   * that is not currently enumerated is *remembered rather than applied*: the
+   * engine keeps listening to every input so the app still works with whatever
+   * is plugged in, and `refreshDevices` will latch onto the preferred port the
+   * moment hot-plug makes it appear.
+   */
+  restorePreferredDevice(deviceId: string | null): void {
+    if (this.explicitChoice) return;
+    // `null` is a legitimate stored value meaning "all inputs", and it is also
+    // the default, so restoring it is a no-op either way.
+    if (deviceId === null && this.state.preferredDeviceId === null) return;
+    this.setPreference(deviceId);
+  }
+
+  /** Records a preference and recomputes what we are actually listening to. */
+  private setPreference(deviceId: string | null): void {
+    if (deviceId === this.state.preferredDeviceId) return;
+
+    const selectedDeviceId = this.resolveSelection(deviceId, this.state.devices);
+    const changed = selectedDeviceId !== this.state.selectedDeviceId;
+
+    if (changed) this.bus.releaseAll();
+    this.setState({ preferredDeviceId: deviceId, selectedDeviceId });
+    if (changed) this.attachHandlers();
+  }
+
+  /**
+   * The port to listen to given a preference and the ports that exist.
+   *
+   * A preference for a port that is not present resolves to "all inputs" rather
+   * than to itself. Listening to a port that is not there is indistinguishable
+   * from a broken app, and the preference itself is not lost — it is stored on
+   * `preferredDeviceId` and reapplied here on every enumeration.
+   */
+  private resolveSelection(
+    preferred: string | null,
+    devices: readonly MidiDeviceInfo[]
+  ): string | null {
+    if (preferred === null) return null;
+    return devices.some((d) => d.id === preferred) ? preferred : null;
   }
 
   /** Re-reads the port list and reattaches handlers. */
@@ -204,14 +278,15 @@ export class MidiEngine {
 
     devices.sort((a, b) => a.name.localeCompare(b.name));
 
-    // If the selected device unplugged, fall back to listening to everything
-    // rather than going silent and looking broken.
-    const stillPresent =
-      this.state.selectedDeviceId !== null &&
-      devices.some((d) => d.id === this.state.selectedDeviceId);
-    const selectedDeviceId = stillPresent ? this.state.selectedDeviceId : null;
+    // Resolved from the *preference*, not from the previous effective
+    // selection. That is what makes hot-plug and the restored preference pull in
+    // the same direction: unplugging the chosen piano falls back to all inputs,
+    // and plugging it back in — or plugging it in for the first time this
+    // session, after the profile restored the preference — reclaims it, without
+    // either path having to know the other exists.
+    const selectedDeviceId = this.resolveSelection(this.state.preferredDeviceId, devices);
 
-    if (!stillPresent && this.state.selectedDeviceId !== null) {
+    if (selectedDeviceId !== this.state.selectedDeviceId) {
       this.bus.releaseAll();
     }
 
@@ -308,6 +383,21 @@ export function connectionLabel(state: MidiEngineState): string {
     case 'error':
       return 'MIDI error';
   }
+}
+
+/**
+ * True when the player's preferred port is not currently enumerated.
+ *
+ * The engine falls back to all inputs in that case, which keeps the app working
+ * but is worth saying out loud: a player who chose their P-145 and is now seeing
+ * "3 MIDI inputs" should be told the piano is simply not plugged in, not left to
+ * assume the app forgot.
+ */
+export function preferredDeviceMissing(state: MidiEngineState): boolean {
+  return (
+    state.preferredDeviceId !== null &&
+    !state.devices.some((d) => d.id === state.preferredDeviceId)
+  );
 }
 
 /**
