@@ -20,6 +20,7 @@ import { cellId, type MasteryCell, type MasteryTier } from '../../core/progressi
 import { SCALE_RUNNER_ID, STARTER_KEYS, type DrillInstance } from '../../data/drills';
 import { CHUNK_DRILL_ID } from '../../data/chunkDrills';
 import { SKILL_TREE } from '../../data/skillTree';
+import { disposeServices, getServices } from '../../game/services';
 
 const NOW = '2026-01-15T10:00:00.000Z';
 
@@ -68,6 +69,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Mocks first, then the services: a spy left on a torn-down singleton would
+  // leak into the next test's fresh one.
+  vi.restoreAllMocks();
+  disposeServices();
   useProfileStore.setState({
     profile: createProfile(NOW),
     loaded: false,
@@ -314,6 +319,109 @@ describe('SkillTree chunk drill', () => {
     renderTree();
     // A brand-new profile, so nothing has been earned at all.
     expect(nodeCard('Chunk drills').classList.contains('tree-node-locked')).toBe(false);
+  });
+});
+
+describe('SkillTree announces an unlock', () => {
+  /*
+   * Plan §6 lists unlocks alongside combo escalation and the streak as part of the
+   * reward layer. `Sfx.unlock` was implemented and called by nothing, so a node
+   * opening was persisted in complete silence — the single most rewarding moment
+   * in the tree passed without a sound.
+   *
+   * The delta is what makes firing from an effect safe: `newlyUnlockedNodeIds`
+   * returns only nodes not already persisted, and the write that follows empties
+   * it, so a node announces itself exactly once however often the screen renders.
+   */
+  it('sounds an unlock when a node newly opens', () => {
+    const unlock = vi.spyOn(getServices().sfx, 'unlock');
+
+    setProfile(
+      withCells(
+        STARTER_KEYS.flatMap((t) => [cell(t, 'right', 'bronze'), cell(t, 'left', 'bronze')])
+      )
+    );
+    renderTree();
+
+    expect(unlock).toHaveBeenCalled();
+  });
+
+  it('stays silent when nothing new opened', () => {
+    // A fresh profile has already been credited with the nodes that are open from
+    // the start on its first evaluation, so revisiting must not re-announce them.
+    const unlock = vi.spyOn(getServices().sfx, 'unlock');
+
+    setProfile((profile) => ({
+      ...profile,
+      unlockedNodeIds: ['foundation.geography', 'foundation.firstScale', 'scales.chunkDrills'],
+    }));
+    renderTree();
+
+    expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it('does not re-announce on a re-render', () => {
+    const unlock = vi.spyOn(getServices().sfx, 'unlock');
+
+    setProfile(
+      withCells(
+        STARTER_KEYS.flatMap((t) => [cell(t, 'right', 'bronze'), cell(t, 'left', 'bronze')])
+      )
+    );
+    const { rerender } = render(
+      <SkillTreeScreen onBack={vi.fn()} onStartDrill={vi.fn()} onOpenMasteryGrid={vi.fn()} />
+    );
+
+    const afterFirst = unlock.mock.calls.length;
+    expect(afterFirst).toBeGreaterThan(0);
+
+    rerender(
+      <SkillTreeScreen onBack={vi.fn()} onStartDrill={vi.fn()} onOpenMasteryGrid={vi.fn()} />
+    );
+    rerender(
+      <SkillTreeScreen onBack={vi.fn()} onStartDrill={vi.fn()} onOpenMasteryGrid={vi.fn()} />
+    );
+
+    expect(unlock.mock.calls.length).toBe(afterFirst);
+  });
+
+  it('sounds once for a batch rather than once per node', () => {
+    // Reaching bronze in the starter keys opens several nodes at once. A burst of
+    // overlapping fanfares reads as a glitch, not as a bigger reward.
+    const unlock = vi.spyOn(getServices().sfx, 'unlock');
+
+    setProfile(
+      withCells(
+        STARTER_KEYS.flatMap((t) => [cell(t, 'right', 'bronze'), cell(t, 'left', 'bronze')])
+      )
+    );
+    renderTree();
+
+    const opened = useProfileStore.getState().profile.unlockedNodeIds;
+    expect(opened.length).toBeGreaterThan(1);
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects the sound-effects setting', () => {
+    /*
+     * This screen has no `start()` to have set the flag — unlike the drill, which
+     * applies every audio setting when an attempt begins — so it has to pass the
+     * setting through itself before making a sound.
+     */
+    const setEnabled = vi.spyOn(getServices().sfx, 'setEnabled');
+
+    setProfile((profile) => ({
+      ...profile,
+      settings: { ...profile.settings, sfxEnabled: false },
+      cells: Object.fromEntries(
+        STARTER_KEYS.flatMap((t) => [cell(t, 'right', 'bronze'), cell(t, 'left', 'bronze')]).map(
+          (c) => [c.id, c]
+        )
+      ),
+    }));
+    renderTree();
+
+    expect(setEnabled).toHaveBeenCalledWith(false);
   });
 });
 

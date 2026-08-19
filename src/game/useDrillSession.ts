@@ -55,7 +55,7 @@ import {
   withPracticeDay,
   withRecord,
 } from '../core/profile/profile';
-import { comboIntensity } from '../audio/stems';
+import { comboIntensity, tierForCombo } from '../audio/stems';
 import { buildChunkTimeline } from '../core/exercise/chunkTimeline';
 import type { DrillInstance } from '../data/drills';
 import { certifiesMastery, dailyChallenge, rungIndexFor } from '../data/drills';
@@ -197,6 +197,23 @@ export function useDrillSession(
    */
   const attemptCountRef = useRef(options.priorAttempts ?? 0);
 
+  /**
+   * Combo tier last announced, so the escalation sound fires on *change* only.
+   *
+   * Plan §6 puts tiers at 10/25/50/100. Firing `comboTier` on every hit inside a
+   * tier would turn a clean run into a continuous noise sweep and drown the
+   * per-note hits the player is actually listening to; firing it from a render
+   * would re-announce a tier every time React repainted the HUD. A ref compared
+   * against `tierForCombo` gives exactly one sound per crossing, in the input
+   * handler, on the same tick as the note.
+   *
+   * `tierForCombo` comes from `audio/stems`, which already owns the thresholds and
+   * is tested. Re-deriving them here would let the sound and the stem that arrives
+   * with it drift apart, and the whole point of the escalation is that they are
+   * the same event.
+   */
+  const comboTierRef = useRef(0);
+
   // Refs are synced in an effect, never during render: a discarded concurrent
   // render must not publish state that was never committed.
   useEffect(() => {
@@ -226,12 +243,56 @@ export function useDrillSession(
 
   const attemptCount = useCallback((): number => attemptCountRef.current, []);
 
+  /**
+   * Pushes a new combo value into the music, the CSS glow and the SFX.
+   *
+   * One function for the two places a combo can change — the input handler and the
+   * expiry tick — so the tier bookkeeping cannot be right in one and missing in the
+   * other. It runs synchronously inside the event that changed the combo, which is
+   * the feel rule: audio response on the same tick as the input, and nothing here
+   * awaits or schedules.
+   *
+   * `Sfx` is already gated on `sfxEnabled` (set in `start`) and on
+   * `AudioEngine.isStarted()` internally, so both gates are honoured without this
+   * call site re-checking them — which also means a session that never started
+   * audio makes these calls harmlessly.
+   */
+  const publishCombo = useCallback(
+    (combo: number): void => {
+      const { music, sfx } = services;
+
+      music.setCombo(combo);
+      setComboIntensityVar(combo);
+
+      const tier = tierForCombo(combo);
+      const previous = comboTierRef.current;
+      if (tier === previous) return;
+
+      comboTierRef.current = tier;
+
+      /*
+       * Climbing fires the escalation; falling fires the break.
+       *
+       * Both are keyed off the *tier*, not the raw combo, so a miss at combo 7
+       * costs nothing audible while a miss at 26 collapses the mix — which is
+       * exactly the loss the plan describes, because that miss really did cut a
+       * stem. `AdaptiveMusic.setCombo` performs the filtered downsweep across the
+       * music bus; `sfx.comboBreak` is the noise gesture layered over it, and the
+       * two together are what make the loss physical rather than a number
+       * changing.
+       */
+      if (tier > previous) sfx.comboTier(tier);
+      else sfx.comboBreak();
+    },
+    [services]
+  );
+
   /* ---------------------------------------------------------------------- */
   /* Input handling                                                          */
   /* ---------------------------------------------------------------------- */
 
   useEffect(() => {
-    const { bus, sfx, music } = services;
+    const { bus, sfx } = services;
 
     const unsubscribe = bus.subscribe(({ event }) => {
       setHeldNotes(bus.heldNotes());
@@ -251,8 +312,7 @@ export function useDrillSession(
       }
       if (update.ghosts.length > 0) sfx.miss();
 
-      music.setCombo(update.state.combo);
-      setComboIntensityVar(update.state.combo);
+      publishCombo(update.state.combo);
 
       if (update.hits.length > 0) {
         setRecentHits((prev) => [...prev, ...update.hits].slice(-RECENT_HIT_LIMIT));
@@ -263,7 +323,7 @@ export function useDrillSession(
     });
 
     return unsubscribe;
-  }, [services]);
+  }, [services, publishCombo]);
 
   /* ---------------------------------------------------------------------- */
   /* Expiry ticking                                                          */
@@ -285,8 +345,10 @@ export function useDrillSession(
           setLive(update.state);
           setRecentHits((prev) => [...prev, ...update.hits].slice(-RECENT_HIT_LIMIT));
           services.sfx.miss();
-          services.music.setCombo(update.state.combo);
-          setComboIntensityVar(update.state.combo);
+          // A note timing out breaks the combo just as surely as a wrong one, so
+          // it must go through the same path: this is where a run dies when the
+          // player simply stops playing, and it deserves the same loss signal.
+          publishCombo(update.state.combo);
         }
       }
       frame = requestAnimationFrame(tick);
@@ -296,7 +358,7 @@ export function useDrillSession(
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [phase, elapsedMs, services]);
+  }, [phase, elapsedMs, services, publishCombo]);
 
   /* ---------------------------------------------------------------------- */
   /* Completion                                                              */
@@ -312,6 +374,10 @@ export function useDrillSession(
     music.stop();
     metronome.stop();
     setComboIntensityVar(0);
+    // Reset silently rather than through `publishCombo`: the run ending is not a
+    // combo break, and firing the loss downsweep over the results card would tell
+    // the player they had dropped something at the exact moment they finished.
+    comboTierRef.current = 0;
 
     const events: readonly MidiEvent[] = recorder.captured();
 
@@ -567,6 +633,10 @@ export function useDrillSession(
     setOutcome(null);
     setCountOffBeat(0);
     setComboIntensityVar(0);
+    // A fresh run starts at tier zero, so the first crossing of 10 announces
+    // itself again. Set directly, not via `publishCombo`, for the same reason as
+    // in `finish`: starting is not a break.
+    comboTierRef.current = 0;
 
     recorder.start();
     changePhase('countOff');
@@ -636,6 +706,8 @@ export function useDrillSession(
     metronome.stop();
     audio.stopTransport();
     setComboIntensityVar(0);
+    // Abandoning is a decision, not a dropped combo. No loss signal.
+    comboTierRef.current = 0;
 
     scorerRef.current = null;
     startWallClockRef.current = null;

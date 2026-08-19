@@ -44,6 +44,7 @@ import { TEMPO_LADDER } from '../../core/exercise/timeline';
 import { emptyCell, type MasteryCell } from '../../core/progression/mastery';
 import { cellId } from '../../core/progression/mastery';
 import { useProfileStore } from '../../game/profileStore';
+import { getServices } from '../../game/services';
 import type { PitchClass } from '../../core/theory/pitch';
 
 export interface SkillTreeScreenProps {
@@ -59,6 +60,7 @@ export function SkillTreeScreen({
 }: SkillTreeScreenProps): React.JSX.Element {
   const profile = useProfileStore((s) => s.profile);
   const update = useProfileStore((s) => s.update);
+  const sfxEnabled = useProfileStore((s) => s.profile.settings.sfxEnabled);
 
   const cells = useMemo(() => Object.values(profile.cells), [profile.cells]);
 
@@ -67,9 +69,24 @@ export function SkillTreeScreen({
     [cells, profile.unlockedNodeIds]
   );
 
-  // Persist anything the grid has newly justified. Effect, not render: writing
-  // to the store during render would publish state from a render React is free
-  // to throw away.
+  /*
+   * Persist anything the grid has newly justified, and say so out loud.
+   *
+   * Effect, not render: writing to the store during render would publish state
+   * from a render React is free to throw away.
+   *
+   * The sound is safe to fire from here precisely because `newlyUnlockedNodeIds`
+   * returns the *delta* against what is already persisted. The write that follows
+   * makes the next evaluation return an empty list, so a node announces itself
+   * exactly once however many times this screen re-renders or is revisited — the
+   * same reason the delta exists rather than the whole set.
+   *
+   * `Sfx` gates itself on `AudioEngine.isStarted()`, so on a fresh launch where
+   * the player has opened the tree before touching a drill this is silently a
+   * no-op rather than an attempt to create an AudioContext outside a gesture.
+   * `sfxEnabled` is applied here because this screen, unlike the drill, has no
+   * `start()` to have set it.
+   */
   useEffect(() => {
     const fresh = newlyUnlockedNodeIds(SKILL_TREE, {
       mastery: masteryEntries(cells),
@@ -78,7 +95,14 @@ export function SkillTreeScreen({
     if (fresh.length === 0) return;
 
     update((current) => withUnlockedNodes(current, fresh));
-  }, [cells, profile.unlockedNodeIds, update]);
+
+    const { sfx } = getServices();
+    sfx.setEnabled(sfxEnabled);
+    // One sound for the batch, not one per node: opening the starter-keys node
+    // can cascade into several at once, and a burst of overlapping fanfares reads
+    // as a glitch rather than as a reward.
+    sfx.unlock();
+  }, [cells, profile.unlockedNodeIds, update, sfxEnabled]);
 
   const openKeys = useMemo(() => unlockedKeys(profile.unlockedNodeIds), [profile.unlockedNodeIds]);
 
