@@ -19,7 +19,7 @@ import { noteOff, noteOn } from '../core/scoring/events';
 import { writeSmf } from '../midi/smf';
 import { useProfileStore } from './profileStore';
 import { useGhostReplay } from './useGhostReplay';
-import { disposeServices } from './services';
+import { disposeServices, getServices } from './services';
 
 const NOW = '2026-01-15T10:00:00.000Z';
 const CELL = 'scaleRunner:0:right';
@@ -72,12 +72,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Mocks are restored *before* the services are torn down. A test that faked
+  // `AudioEngine.isStarted` would otherwise send `dispose()` down the real
+  // transport path in jsdom, where there is no Web Audio to stop.
+  vi.restoreAllMocks();
   disposeServices();
   setProfile(createProfile(NOW));
   // The bridge is optional on `Window`, so removing the stub is legal and
   // returns the renderer to its real no-Electron state.
   delete window.szopenator;
-  vi.restoreAllMocks();
 });
 
 describe('useGhostReplay', () => {
@@ -227,5 +230,102 @@ describe('useGhostReplay', () => {
     });
 
     expect(result.current.playing).toBe(false);
+  });
+});
+
+describe('useGhostReplay voices the ghost with the sampled piano', () => {
+  /*
+   * Plan item 21 and §7: the sampled piano voices ghost replay. The hook
+   * previously hard-coded `new SynthGhostVoice(...)`, so `SamplerBank.playNote`
+   * — 464 lines of tested, working code — was called by no non-test file at all.
+   *
+   * What matters is *which* bank it uses. The shared singleton caches its samples
+   * once and is the same piano app-voiced mode and demos use; a private bank would
+   * refetch the whole set per drill screen and hold a second set of decoded
+   * buffers for a panel the player may never open.
+   */
+  it('plays through the shared sampler rather than a private one', async () => {
+    setProfile(profileWith('best.mid'));
+
+    const services = getServices();
+
+    /*
+     * The audio engine is faked as running, and the bank's two entry points are
+     * stubbed. jsdom has no AudioContext at all, so without this the scheduler
+     * refuses to start and the wiring is unobservable — and with a *partially*
+     * faked engine, `SamplerBank` would reach `getMusicBus()` and throw. Stubbing
+     * at the bank boundary keeps the assertion on the thing under test: which
+     * object the hook hands its notes to.
+     */
+    vi.spyOn(services.audio, 'isStarted').mockReturnValue(true);
+    vi.spyOn(services.audio, 'now').mockReturnValue(100);
+    vi.spyOn(services.audio, 'start').mockResolvedValue(undefined);
+    vi.spyOn(services.sampler, 'preload').mockImplementation(() => undefined);
+    vi.spyOn(services.sampler, 'releaseAll').mockImplementation(() => undefined);
+    const playNote = vi.spyOn(services.sampler, 'playNote').mockImplementation(() => undefined);
+
+    const { result } = renderHook(() => useGhostReplay(CELL, 2000));
+    await waitFor(() => {
+      expect(result.current.attempt).not.toBeNull();
+    });
+
+    await act(async () => {
+      await result.current.play();
+    });
+
+    expect(playNote).toHaveBeenCalled();
+    // The archived pitch, sounded by the piano bank rather than by a synth.
+    expect(playNote.mock.calls[0]?.[0]).toBe(60);
+
+    // Stopped explicitly, so the scheduler's interval does not outlive the test.
+    act(() => {
+      result.current.stop();
+    });
+  });
+
+  it('does not disturb the shared sampler when the screen unmounts', async () => {
+    /*
+     * `GhostPlayer.dispose()` calls straight through to the voice's `dispose`, so
+     * a voice that owned the bank would tear the piano down on every drill-screen
+     * unmount — silencing app-voiced mode and forcing a refetch on the next ghost.
+     */
+    setProfile(profileWith('best.mid'));
+
+    const services = getServices();
+    const dispose = vi.spyOn(services.sampler, 'dispose');
+
+    const { result, unmount } = renderHook(() => useGhostReplay(CELL, 2000));
+    await waitFor(() => {
+      expect(result.current.attempt).not.toBeNull();
+    });
+
+    unmount();
+
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
+  it('never leaves the panel waiting on a sample fetch', async () => {
+    /*
+     * There are no sample assets in this repository, so every request 404s, and
+     * the bank's synthesised fallback is the normal voice. The ghost must load and
+     * the panel must settle regardless — `loading` reflects the *archive* read
+     * only, and nothing about the piano voice may gate it.
+     *
+     * `play()` still cannot succeed here, because jsdom has no AudioContext for
+     * `AudioEngine.start()` to resume. That is asserted above; what matters here
+     * is that the panel is fully usable up to the point of the missing context.
+     */
+    setProfile(profileWith('best.mid'));
+    const { result } = renderHook(() => useGhostReplay(CELL, 2000));
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    expect(result.current.attempt).not.toBeNull();
+    expect(result.current.unavailable).toBeNull();
+    // And the sampler has not been asked to load anything yet: the voice is built
+    // lazily on first playback, so a panel the player never uses costs nothing.
+    expect(getServices().sampler.voiceSource()).toBe('idle');
   });
 });

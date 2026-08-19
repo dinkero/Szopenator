@@ -13,3 +13,5 @@ export * from './AdaptiveMusic';
 export * from './stems';
 export * from './SamplerBank';
 export * from './samplePack';
+export * from './GhostVoice';
+export * from './GhostPlayer';

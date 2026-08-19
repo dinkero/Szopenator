@@ -1,11 +1,13 @@
 /**
  * The voice that sounds a ghost replay.
  *
- * Deliberately an interface with a small synth implementation behind it. The
- * plan calls for the sampled piano (Salamander subset) to voice ghosts, and a
- * parallel workstream is building `audio/SamplerBank`. Putting the seam here
- * means swapping the sampler in is one substitution at the call site, with no
- * change to the scheduler, the lane, or the drill screen.
+ * Deliberately an interface with two implementations behind it. The plan calls
+ * for the sampled piano to voice ghosts (item 21, §7), and this seam is what made
+ * that a one-line substitution at the call site rather than a change to the
+ * scheduler, the lane, or the drill screen. `SamplerGhostVoice` is that
+ * substitution; `SynthGhostVoice` remains as the standalone voice the seam was
+ * built with, and as the thing `GhostPlayer.test.ts` documents the contract
+ * against.
  *
  * The contract is intentionally minimal — attack a pitch, release everything,
  * set a level — because that is all a sampler and a synth genuinely have in
@@ -21,6 +23,7 @@
 
 import * as Tone from 'tone';
 import type { AudioEngine } from './AudioEngine';
+import type { SamplerBank } from './SamplerBank';
 
 export interface GhostVoice {
   /**
@@ -139,5 +142,90 @@ export class SynthGhostVoice implements GhostVoice {
     this.synth = null;
     this.reverb = null;
     this.output = null;
+  }
+}
+
+/**
+ * Ghost replay voiced by the shared piano bank.
+ *
+ * This is what the plan asks for: the sampled piano, not a synth, playing back
+ * the player's own best attempt. It is a thin adapter rather than a second
+ * instrument, and every line of it exists to keep it that way.
+ *
+ * ## Why it borrows the bank rather than owning one
+ *
+ * `SamplerBank` is a singleton in `game/services` and already fetches, decodes
+ * and caches its samples once. A second bank built here would fetch the whole set
+ * again for a feature the player may never open, and would then hold twenty
+ * megabytes of decoded buffers for the lifetime of the app. Borrowing means the
+ * ghost sounds identical to the demo and the app-voiced path — which is correct,
+ * because it *is* the same piano — and costs nothing when unused.
+ *
+ * The consequence is that `dispose()` must not dispose the bank. The bank
+ * outlives every drill screen, and tearing it down when a ghost panel unmounts
+ * would silence app-voiced mode and every later demo. `GhostPlayer.dispose()`
+ * calls straight through to here, so this is not hypothetical.
+ *
+ * ## Why it cannot block or throw
+ *
+ * There are no sample assets in this repository — `assets/piano/README.md` is the
+ * only file there and there is no `public/` directory — so the bank's synthesised
+ * fallback is the *normal* voice on this machine and in every test, not an error
+ * branch. `preload()` is fire-and-forget and `playNote` voices on whatever is
+ * ready, so a ghost started half a second after the app opened sounds on the
+ * synth rather than waiting for a fetch that will 404 anyway. Nothing here awaits
+ * a load, and `SamplerBank` swallows its own failures.
+ */
+export class SamplerGhostVoice implements GhostVoice {
+  private readonly sampler: SamplerBank;
+
+  constructor(sampler: SamplerBank) {
+    this.sampler = sampler;
+  }
+
+  init(): void {
+    /*
+     * Warms the samples, and deliberately does not wait for them.
+     *
+     * `preload` is fire-and-forget by contract, and `SamplerBank` builds its
+     * synthesised voice *before* it starts fetching, so the first ghost note
+     * always has something to sound on. Blocking a replay on a network round trip
+     * would be the wrong trade even if samples were installed.
+     */
+    this.sampler.preload();
+  }
+
+  play(note: number, velocity: number, atTime: number, durationS: number): void {
+    try {
+      // Straight to the bank's scheduled path. Velocity is passed through as
+      // recorded, so an uneven past performance sounds uneven — which is the
+      // entire point of hearing your own ghost.
+      this.sampler.playNote(note, Math.max(0.03, durationS), velocity, atTime);
+    } catch (error) {
+      // A note scheduled a hair in the past throws in Tone. Losing one ghost note
+      // is not worth interrupting a replay, let alone a practice session.
+      console.warn('Could not sound a ghost note:', error);
+    }
+  }
+
+  releaseAll(): void {
+    this.sampler.releaseAll();
+  }
+
+  setVolume(level: number): void {
+    this.sampler.setVolume(Math.min(1, Math.max(0, level)));
+  }
+
+  dispose(): void {
+    /*
+     * Releases, but does not dispose.
+     *
+     * The bank is a shared singleton that outlives this voice by design. Disposing
+     * it here — which `GhostPlayer.dispose()` would do on every drill-screen
+     * unmount — would tear down the piano used by app-voiced mode, demos and every
+     * subsequent ghost, and the next one would have to refetch the whole sample
+     * set. Cutting the tail is the whole of what this voice owns.
+     */
+    this.sampler.releaseAll();
   }
 }

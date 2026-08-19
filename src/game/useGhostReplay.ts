@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GhostAttempt } from '../core/ghost/ghost';
 import type { DrillRecord } from '../core/profile/profile';
 import { GhostPlayer } from '../audio/GhostPlayer';
-import { SynthGhostVoice } from '../audio/GhostVoice';
+import { SamplerGhostVoice } from '../audio/GhostVoice';
 import {
   describeGhostUnavailable,
   loadGhostForRecord,
@@ -146,8 +146,27 @@ export function useGhostReplay(cellId: string, firstNoteMs: number): GhostReplay
   /* Playback                                                                */
   /* ---------------------------------------------------------------------- */
 
+  /*
+   * The ghost is voiced by the sampled piano, per plan item 21 and §7.
+   *
+   * This is the substitution `GhostVoice` was designed as an interface for: the
+   * scheduler, the lane and the drill screen are untouched, and the seam is
+   * honoured rather than widened — `SamplerGhostVoice` implements the same four
+   * methods the synth did.
+   *
+   * The bank is the shared singleton, not a new one. It caches its samples once,
+   * so a ghost sounds like the same piano as every demo and costs nothing when
+   * the panel is never opened. It also means the voice must not dispose it, which
+   * `SamplerGhostVoice.dispose` handles.
+   *
+   * Built lazily on first playback, so a screen where the player never presses
+   * "Hear it" allocates nothing at all.
+   */
   const getPlayer = useCallback((): GhostPlayer => {
-    playerRef.current ??= new GhostPlayer(services.audio, new SynthGhostVoice(services.audio));
+    playerRef.current ??= new GhostPlayer(
+      services.audio,
+      new SamplerGhostVoice(services.sampler)
+    );
     return playerRef.current;
   }, [services]);
 
