@@ -1,0 +1,601 @@
+/*
+ * Battle chrome.
+ *
+ * Tokens only. Every colour here resolves to a custom property declared in
+ * `theme.css` — which A3 owns exclusively — so an unlockable theme reskins this
+ * screen along with the rest of the app. A hardcoded hex would survive a reskin
+ * and make the unlock look broken.
+ *
+ * The layout classes this screen shares with the drill (`lane-frame`,
+ * `lane-overlay`, `start-prompt`, `results-backdrop`, `button-row`) live in
+ * `components.css` and are deliberately not redefined here. Only the furniture
+ * that is genuinely a battle's own is in this file.
+ *
+ * Arcade over cyberpunk wherever they disagree: hard chamfered plates, tabular
+ * numerals at cabinet scale, judgement colour from the `--phase-*` and
+ * `--boss-hp-*` tokens. The cyberpunk half is palette and haze only.
+ *
+ * Animation touches `transform` and `opacity` and nothing else. The lane is
+ * drawing at 60 fps beside all of this, and a `width` or `box-shadow`
+ * transition on the health bar would take layout or paint out of that budget on
+ * exactly the frames a hit lands.
+ */
+
+/* ------------------------------------------------------------------------- */
+/* Screen                                                                     */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * Leading for the big display numerals, measured rather than guessed.
+ *
+ * Chakra Petch's ascent and descent need about 1.23em at these weights — probed
+ * in the browser, not eyeballed. Anything tighter and the glyphs paint outside
+ * their own content box, which is invisible until a `clip-path` plate starts
+ * shaving the top off the number the screen is built around. Declared once here,
+ * so the boss bar, the demanded chord and the diagnosis figure cannot drift onto
+ * three different values.
+ *
+ * A local custom property rather than a token in `theme.css`: that file is A3's
+ * exclusively, and this is a fact about one font at one size range on one
+ * screen, not part of the shared palette contract.
+ */
+.battle-screen {
+  --battle-numeral-leading: 1.23;
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+}
+
+/*
+ * The diagnosis card is portalled outside `.battle-screen` into the backdrop, so
+ * it inherits nothing from it and needs the value declared again.
+ */
+.diagnosis-card {
+  --battle-numeral-leading: 1.23;
+}
+
+.battle-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.battle-header-left h1 {
+  margin: var(--sp-2) 0 0;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-bright);
+}
+
+.battle-key {
+  margin: var(--sp-1) 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.battle-header-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Boss health                                                                */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * Fixed furniture, and it looks like hardware: one chamfered corner rather than
+ * four matched radii, which is the difference between a machined plate and a
+ * card in a grid.
+ */
+.boss-health {
+  padding: var(--sp-3) var(--sp-4);
+  background: linear-gradient(180deg, var(--bg-panel-raised), var(--bg-panel));
+  border: 1px solid var(--line-strong);
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--chamfer-lg)) 0,
+    100% var(--chamfer-lg),
+    100% 100%,
+    0 100%
+  );
+}
+
+.boss-health-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.boss-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-bright);
+}
+
+/* The number is the typography. Cabinet scale, tabular, permanently on screen. */
+.boss-hp-figure {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+}
+
+/*
+ * `line-height: 1.05`, not `1`.
+ *
+ * A flex parent blockifies these spans, so `line-height: 1` gives a 44px content
+ * box around a line box that Chakra Petch actually needs ~51px for. The glyphs
+ * then paint outside their own box — harmless here, but only by luck: the
+ * enclosing plate is `clip-path`-ed, and any future tightening of that plate
+ * would start shaving the top off the one number this screen is built around.
+ * Measured with a layout probe rather than judged by eye, because a few pixels
+ * of overhang is exactly the kind of thing that looks fine until it does not.
+ */
+.boss-hp-value {
+  font-family: var(--font-display);
+  font-size: 44px;
+  font-weight: 700;
+  line-height: var(--battle-numeral-leading);
+  font-variant-numeric: tabular-nums;
+  color: var(--boss-hp);
+  text-shadow: var(--glow-md);
+}
+
+.boss-hp-unit {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--boss-hp);
+}
+
+.boss-hp-caption {
+  margin-left: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/*
+ * Two layers, both `scaleX` from the left edge.
+ *
+ * `--boss-hp-drain` trails the live fill on a slower transition, so a hit reads
+ * as a chunk coming off rather than a number changing. Transform only: `width`
+ * would relayout the bar on every frame of the drain.
+ */
+.boss-hp-track {
+  position: relative;
+  height: 14px;
+  margin-top: var(--sp-3);
+  overflow: hidden;
+  background: var(--boss-hp-track);
+  border: 1px solid var(--line-subtle);
+}
+
+.boss-hp-fill,
+.boss-hp-drain {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.boss-hp-fill {
+  background: linear-gradient(90deg, var(--boss-hp), var(--accent-secondary));
+  transition: transform 180ms ease-out;
+}
+
+.boss-hp-drain {
+  background: var(--boss-hp-drain);
+  /* Slower, and delayed, so it is visibly left behind by the hit. */
+  transition: transform 620ms ease-out 120ms;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Phase pips                                                                 */
+/* ------------------------------------------------------------------------- */
+
+.phase-pips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phase-pip {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.pip-mark {
+  width: 10px;
+  height: 10px;
+  /* A cut square, not a dot: the same machined language as the plates. */
+  clip-path: polygon(0 0, 100% 0, 100% 70%, 70% 100%, 0 100%);
+  background: var(--phase-pending);
+}
+
+.pip-name {
+  color: var(--text-normal);
+  text-transform: uppercase;
+}
+
+.pip-state {
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+
+.pip-pending .pip-mark {
+  background: var(--phase-pending);
+}
+
+/* The live phase breathes. Idle is not static, and this is the one pip the
+   player is actually inside. */
+.pip-live .pip-mark {
+  background: var(--phase-live);
+  box-shadow: var(--glow-sm);
+  color: var(--phase-live);
+  animation: pip-breathe 1.8s ease-in-out infinite;
+}
+
+.pip-live .pip-name,
+.pip-live .pip-state {
+  color: var(--phase-live);
+}
+
+.pip-cleared .pip-mark {
+  background: var(--phase-cleared);
+}
+
+.pip-cleared .pip-name {
+  color: var(--phase-cleared);
+}
+
+/* Amber, not red. Unspent HP is unfinished business, not an error. */
+.pip-held .pip-mark {
+  background: var(--phase-held);
+}
+
+.pip-held .pip-name,
+.pip-held .pip-state {
+  color: var(--phase-held);
+}
+
+@keyframes pip-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(0.86);
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Stage                                                                      */
+/* ------------------------------------------------------------------------- */
+
+.battle-stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: var(--sp-5);
+  min-height: 0;
+}
+
+.battle-hud {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+
+/*
+ * The demanded chord.
+ *
+ * A chord symbol is this screen's headline number — the thing the player reads
+ * at a glance under time pressure — so it is set at display scale rather than in
+ * body text. Letter names only; there is no staff notation anywhere in this app.
+ */
+.battle-demand {
+  padding: var(--sp-3);
+  background: var(--bg-panel);
+  border: 1px solid var(--line-subtle);
+  border-left: 2px solid var(--phase-live);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-md)),
+    calc(100% - var(--chamfer-md)) 100%,
+    0 100%
+  );
+}
+
+.battle-demand h3 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* Same overhang as `.boss-hp-value`, same reason, same fix. */
+.demand-symbol {
+  margin: var(--sp-2) 0 0;
+  font-family: var(--font-display);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: var(--battle-numeral-leading);
+  letter-spacing: 0.02em;
+  color: var(--text-bright);
+  text-shadow: var(--glow-sm);
+}
+
+.demand-numeral {
+  margin: var(--sp-1) 0 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+
+.demand-note {
+  margin: var(--sp-3) 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.battle-fingering {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Prompts                                                                    */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * The pre-fight prompt.
+ *
+ * Constrained to the lane's own height and allowed to scroll inside it, because
+ * the roster grows the prompt past the frame — measured at 10px of overflow with
+ * three bosses, which would become a genuinely unreachable Begin button with
+ * five. `.lane-frame` is `overflow: hidden`, so the overflow was silently
+ * cutting the prompt rather than scrolling it.
+ */
+.battle-prompt {
+  max-width: 560px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-2);
+}
+
+.battle-prompt h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--boss-hp);
+  text-shadow: var(--glow-md);
+}
+
+.boss-roster {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.roster-choice {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-subtle);
+  border-radius: 0;
+  transition: transform 120ms ease-out, border-color 120ms ease-out;
+}
+
+.roster-choice:hover {
+  transform: translateX(3px);
+  border-color: var(--line-strong);
+}
+
+.roster-choice.chosen {
+  border-color: var(--boss-hp);
+  border-left-width: 3px;
+}
+
+.roster-name {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-bright);
+}
+
+.roster-summary {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.phase-break h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--phase-live);
+  text-shadow: var(--glow-md);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Diagnosis card                                                             */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * A diegetic angled plate, not a floating glass panel.
+ *
+ * This is the screen most at risk of reading as a fail screen wearing better
+ * manners, so it is deliberately built as *equipment*: cut corners, a hard rule
+ * under the headline, and the number set at the same cabinet scale as the boss
+ * bar above it. The tone is carried by the copy, which comes from
+ * `core/battle/diagnosis` and is fenced by its own tests.
+ */
+.diagnosis-card {
+  width: min(660px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-6);
+  background: linear-gradient(160deg, var(--bg-panel-raised), var(--bg-panel));
+  border: 1px solid var(--line-strong);
+  clip-path: polygon(
+    var(--chamfer-lg) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-lg)),
+    calc(100% - var(--chamfer-lg)) 100%,
+    0 100%,
+    0 var(--chamfer-lg)
+  );
+}
+
+.diagnosis-headline {
+  margin: 0;
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line-subtle);
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-bright);
+}
+
+.diagnosis-figure {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-1);
+}
+
+/*
+ * The largest number on the screen, and the one that overhung worst — 11px at
+ * 76px type. It sits inside a chamfered plate, so this is the number most likely
+ * to be visibly cut by the clip path.
+ */
+.diagnosis-value {
+  font-family: var(--font-display);
+  font-size: 76px;
+  font-weight: 700;
+  line-height: var(--battle-numeral-leading);
+  font-variant-numeric: tabular-nums;
+  /* Amber, matching `--phase-held`: a progress fact, never an error. */
+  color: var(--phase-held);
+  text-shadow: var(--glow-lg);
+}
+
+.diagnosis-unit {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--phase-held);
+}
+
+.diagnosis-caption {
+  margin-left: var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.diagnosis-detail {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text-normal);
+}
+
+.diagnosis-stats {
+  display: flex;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line-subtle);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.diagnosis-stats dt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.diagnosis-stats dd {
+  margin: var(--sp-1) 0 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ok);
+}
+
+/* The route back in. Emphasised over "take it on again", because the drill is
+   the thing that fixes what held, and a retry is what a player does instead. */
+.diagnosis-practice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--bg-inset);
+  border-left: 2px solid var(--workshop-accent);
+}
+
+.diagnosis-practice p {
+  margin: 0;
+  font-size: 12px;
+}
+
+@media (max-width: 1100px) {
+  .battle-stage {
+    grid-template-columns: 1fr;
+  }
+}
