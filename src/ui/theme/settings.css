@@ -1,0 +1,279 @@
+/*
+ * Settings and the calibration wizard.
+ *
+ * Split out of the former 1,980-line `components.css`. That file had grown to
+ * cover five unrelated screens, which made it the one file every visual change
+ * had to touch and therefore the one file two changes could not touch at once.
+ *
+ * The token rule still holds and is still enforced by `tokens.test.ts`: no raw
+ * hex, no bare `rgba()`. Colour resolves through `theme.css` so the unlockable
+ * themes actually reskin.
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Settings                                                                   */
+/* -------------------------------------------------------------------------- */
+
+.settings-header {
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+/*
+ * Screen titles.
+ *
+ * Uppercase and tracked, because on a cabinet the screen name is a printed
+ * header, not a sentence. Applied by selector rather than by adding a class to
+ * five screens: the component tests assert on accessible text and roles, and a
+ * restyle that has to touch the markup of every screen to change a heading is a
+ * restyle that will drift the moment a screen is added.
+ */
+.settings-header h1,
+.stats-header h1,
+.screen > header h1:not(.app-title) {
+  font-size: 24px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  max-width: 760px;
+}
+
+.settings-section h2 {
+  font-size: 13px;
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+  color: var(--accent-primary);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.setting-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+select,
+input[type='number'],
+input[type='text'] {
+  background: var(--bg-well);
+  color: var(--text-bright);
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  padding: var(--sp-2) var(--sp-3);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+select:focus-visible,
+input:focus-visible {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: inset 0 0 0 1px var(--accent-primary);
+}
+
+input[type='range'] {
+  accent-color: var(--accent-primary);
+}
+
+input[type='checkbox'] {
+  accent-color: var(--accent-primary);
+  width: 18px;
+  height: 18px;
+}
+
+@media (max-width: 1100px) {
+  .home-top,
+  .drill-stage {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Ghost replay (Phase 2, task 21)
+
+   Appended as a block rather than woven into the sections above, so it can be
+   moved or restyled wholesale without touching anything else.
+   --------------------------------------------------------------------------- */
+
+.ghost-panel {
+  padding: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  /* Tinted with the ghost colour so the panel reads as belonging to the
+     outlined blocks in the lane rather than to the live HUD. */
+  border-color: color-mix(in srgb, var(--grade-ghost) 30%, transparent);
+}
+
+.ghost-panel h3 {
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--grade-ghost);
+  margin: 0;
+}
+
+.ghost-note-line {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ghost-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ghost-play {
+  padding: var(--sp-2) var(--sp-4);
+  font-size: 13px;
+  border-color: color-mix(in srgb, var(--grade-ghost) 50%, transparent);
+  color: var(--grade-ghost);
+}
+
+.ghost-play:hover:not(:disabled) {
+  border-color: var(--grade-ghost);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--grade-ghost) 35%, transparent);
+}
+
+/* ---------------------------------------------------------------------------
+   New personal best celebration
+
+   Sits above the results card. Always dismissable: click, any key, or a timer.
+   --------------------------------------------------------------------------- */
+
+/*
+ * The personal-best takeover.
+ *
+ * The biggest moment in the loop, so it gets the full cabinet treatment: a
+ * magenta bloom, radiating speed lines, and a grade glyph at hero size. No
+ * `backdrop-filter` — the wash is already near-opaque and a full-screen blur at
+ * the exact moment sparks are animating is the one place it would actually cost
+ * frames.
+ */
+.pb-celebration {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: radial-gradient(
+    ellipse 60% 50% at 50% 50%,
+    rgb(var(--neon-magenta-rgb) / 0.26),
+    rgb(var(--void-rgb) / 0.94) 70%
+  );
+}
+
+/*
+ * Radiating speed lines behind the glyph.
+ *
+ * A single conic gradient, no elements, no per-frame work — the whole effect is
+ * one paint. It is what makes the takeover read as an arcade fanfare rather than
+ * as a modal with confetti.
+ */
+.pb-celebration::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgb(var(--neon-cyan-rgb) / 0.09) 0deg 3deg,
+    transparent 3deg 12deg
+  );
+  mask-image: radial-gradient(ellipse 60% 55% at 50% 50%, transparent 30%, black 85%);
+  animation: pb-rays 9s linear infinite;
+}
+
+@keyframes pb-rays {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pb-celebration-sparks {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* Square shards rather than round dots: debris off a struck plate. */
+.pb-spark {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 0;
+  background: var(--neon-cyan);
+  box-shadow: 0 0 16px var(--neon-cyan);
+}
+
+.pb-celebration-body {
+  position: relative;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-7);
+}
+
+.pb-celebration-kicker {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: var(--neon-magenta);
+  text-shadow: var(--glow-md);
+}
+
+.pb-celebration-grade {
+  font-family: var(--font-display);
+  font-size: var(--numeral-hero);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--accent-primary);
+  text-shadow: var(--glow-lg);
+}
+
+.pb-celebration-score {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-md);
+  color: var(--text-bright);
+}
+
+.pb-celebration-line {
+  margin: var(--sp-2) 0 0;
+  max-width: 32ch;
+  color: var(--text-normal);
+}
+
+.pb-celebration-hint {
+  margin-top: var(--sp-4);
+  font-size: 11px;
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+}

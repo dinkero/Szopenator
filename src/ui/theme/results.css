@@ -1,0 +1,403 @@
+/*
+ * The results plate, ghost controls and the personal-best celebration.
+ *
+ * Split out of the former 1,980-line `components.css`. That file had grown to
+ * cover five unrelated screens, which made it the one file every visual change
+ * had to touch and therefore the one file two changes could not touch at once.
+ *
+ * The token rule still holds and is still enforced by `tokens.test.ts`: no raw
+ * hex, no bare `rgba()`. Colour resolves through `theme.css` so the unlockable
+ * themes actually reskin.
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Results card                                                               */
+/* -------------------------------------------------------------------------- */
+
+/*
+ * The results plate.
+ *
+ * Explicitly *not* a translucent HUD window floating in space — that is the
+ * named failure mode, and it is what makes a game read as a themed web app. This
+ * is a diegetic arcade plate: opaque, heavy, cut across two corners, with a
+ * bright rule down its left edge like a printed cabinet bezel.
+ *
+ * No `backdrop-filter` on the backdrop either. The plate is opaque, so a blur
+ * behind it buys nothing except a full-screen GPU pass at the exact moment the
+ * player might be about to hit Run it again.
+ */
+.results-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-5);
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 40%, rgb(var(--void-rgb) / 0.7), transparent 75%),
+    rgb(var(--void-rgb) / 0.92);
+  overflow-y: auto;
+}
+
+.results-card {
+  width: min(900px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-6);
+  /* A larger cut than an ordinary panel: this is the biggest plate in the app
+     and the chamfer has to scale with it or it looks like a rounding error. */
+  clip-path: polygon(
+    var(--chamfer-lg) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-lg)),
+    calc(100% - var(--chamfer-lg)) 100%,
+    0 100%,
+    0 var(--chamfer-lg)
+  );
+  border-left: 3px solid var(--accent-primary);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--neon-cyan-rgb) / 0.12),
+    0 24px 80px rgb(var(--void-rgb) / 0.9);
+}
+
+/*
+ * The header: one enormous glyph, then everything else.
+ *
+ * Grid rather than flex, with a fixed first column, so the composite score and
+ * the PB badge sit on a stable left edge regardless of whether the grade is a
+ * wide S or a narrow I-shaped letter.
+ */
+.results-header {
+  display: grid;
+  grid-template-columns: 168px 1fr;
+  align-items: center;
+  gap: var(--sp-6);
+  padding-bottom: var(--sp-4);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+/*
+ * The grade glyph.
+ *
+ * A single huge letter, per the arcade rule — 140px, which is the token
+ * `--numeral-hero` and the size the aesthetic decision names explicitly. It sits
+ * in its own recessed slot so it reads as stamped into the plate rather than
+ * printed on top of it.
+ */
+.results-grade {
+  font-family: var(--font-display);
+  font-size: var(--numeral-hero);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 0.86;
+  text-align: center;
+  padding: var(--sp-3) 0;
+  background: var(--bg-well);
+  border: 1px solid var(--line-subtle);
+  clip-path: polygon(
+    var(--chamfer-md) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-md)),
+    calc(100% - var(--chamfer-md)) 100%,
+    0 100%,
+    0 var(--chamfer-md)
+  );
+  box-shadow: inset 0 6px 20px rgb(var(--void-rgb) / 0.9);
+}
+
+.grade-S {
+  color: var(--tier-gold);
+  text-shadow: 0 0 40px rgb(var(--tier-gold-rgb) / 0.8);
+}
+
+.grade-A {
+  color: var(--neon-cyan);
+  text-shadow: 0 0 32px rgb(var(--neon-cyan-rgb) / 0.65);
+}
+
+.grade-B {
+  color: var(--neon-lime);
+  text-shadow: 0 0 24px rgb(var(--neon-lime-rgb) / 0.45);
+}
+
+.grade-C {
+  color: var(--text-normal);
+}
+
+/* A D is dim, never red. The card diagnoses; it does not scold. */
+.grade-D {
+  color: var(--text-dim);
+}
+
+.results-headline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  align-items: flex-start;
+}
+
+.results-composite {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-xl);
+  line-height: 1;
+  color: var(--text-bright);
+}
+
+/* A stamped strip, not a pill. Pills are web chrome; the plate is hardware. */
+.pb-badge {
+  margin-top: var(--sp-2);
+  display: inline-block;
+  padding: 4px var(--sp-4);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
+  background: var(--neon-magenta);
+  color: var(--bg-void);
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+/* The most actionable line on the card, so it gets the accent rule and the
+   brightest body text. Cut on one corner: it is a plate, like everything else. */
+.coaching {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-left: 3px solid var(--accent-primary);
+  background: var(--bg-inset);
+  border-radius: 0;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
+  color: var(--text-bright);
+  font-size: 15px;
+}
+
+/*
+ * The breakdown.
+ *
+ * Deliberately *not* four equal cells in an even grid — that is the named tell.
+ * Timing and evenness are the two sections that explain the grade, so they get
+ * the wide columns; accuracy and the best run are tallies and get the narrow
+ * ones. The asymmetry is the information design.
+ */
+.results-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1.2fr 1fr 0.7fr;
+  gap: var(--sp-5);
+}
+
+.results-section h3 {
+  font-family: var(--font-display);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: var(--track-label);
+  color: var(--text-dim);
+  margin-bottom: var(--sp-3);
+  padding-bottom: var(--sp-1);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+@media (max-width: 1000px) {
+  .results-grid {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  }
+}
+
+.results-note {
+  font-size: 12px;
+  margin-top: var(--sp-2);
+}
+
+.histogram {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.histogram-row {
+  display: grid;
+  grid-template-columns: 58px 1fr 28px 74px;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 11px;
+}
+
+/* Square-ended bars. A rounded bar cap misreports the value at the low end —
+   at two notes out of thirty the cap is most of the bar — and rounded tracks are
+   the uniform-radius tell besides. */
+.histogram-track {
+  height: 9px;
+  background: var(--bg-well);
+  border: 1px solid var(--line-subtle);
+  border-radius: 0;
+  overflow: hidden;
+}
+
+.histogram-bar {
+  height: 100%;
+  border-radius: 0;
+  box-shadow: 0 0 10px currentColor;
+}
+
+.bar-perfect {
+  background: var(--grade-perfect);
+}
+
+.bar-great {
+  background: var(--grade-great);
+}
+
+.bar-good {
+  background: var(--grade-good);
+}
+
+.bar-miss {
+  background: var(--grade-miss);
+}
+
+.histogram-window {
+  font-size: 10px;
+}
+
+/*
+ * A segmented meter.
+ *
+ * The repeating-gradient overlay chops the fill into ticks, which is what a
+ * cabinet gauge looks like and, more usefully, makes the value readable to about
+ * five points without reading the number. A smooth gradient bar is a progress
+ * indicator; a segmented one is an instrument.
+ */
+.meter {
+  position: relative;
+  height: 24px;
+  background: var(--bg-well);
+  border: 1px solid var(--line-subtle);
+  border-radius: 0;
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgb(var(--void-rgb) / 0) 0 6px,
+      rgb(var(--void-rgb) / 0.55) 6px 8px
+    ),
+    linear-gradient(90deg, var(--neon-violet), var(--neon-cyan));
+}
+
+.meter-value {
+  position: absolute;
+  right: var(--sp-2);
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-bright);
+  text-shadow: 0 0 6px rgb(var(--void-rgb) / 0.9);
+}
+
+.big-number {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-md);
+  line-height: 1;
+  color: var(--text-bright);
+}
+
+.pb-comparison {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-inset);
+  border-radius: 0;
+  border-left: 2px solid var(--line-strong);
+  font-size: 13px;
+}
+
+.delta-up {
+  color: var(--ok);
+  font-family: var(--font-mono);
+}
+
+.delta-down {
+  color: var(--warn);
+  font-family: var(--font-mono);
+}
+
+.xp-breakdown h3 {
+  font-family: var(--font-display);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: var(--track-label);
+  color: var(--text-dim);
+  margin-bottom: var(--sp-3);
+}
+
+.xp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.xp-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 2px 0;
+}
+
+.xp-total {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-subtle);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-sm);
+  color: var(--neon-cyan);
+}
+
+/* The one moment on this card that gets to shout. Punched in, not faded. */
+.level-up {
+  margin-top: var(--sp-3);
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: var(--neon-violet);
+  text-shadow: 0 0 26px rgb(var(--neon-violet-rgb) / 0.7);
+}
+
+.results-actions {
+  display: flex;
+  gap: var(--sp-3);
+  justify-content: flex-end;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-subtle);
+}
+
+.archive-note,
+.fingering-disclaimer {
+  font-size: 11px;
+  margin: 0;
+}

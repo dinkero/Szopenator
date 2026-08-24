@@ -1,0 +1,693 @@
+/*
+ * The drill screen: lane frame, HUD, judgement, combo, evenness, keyboard.
+ * 
+ * The game itself. Most of the app's visual weight belongs to this file, and
+ * the order within it follows the rank order in the game-feel skill: the lane
+ * and its hit line first, the keyboard beneath it, the HUD last.
+ *
+ * Split out of the former 1,980-line `components.css`. That file had grown to
+ * cover five unrelated screens, which made it the one file every visual change
+ * had to touch and therefore the one file two changes could not touch at once.
+ *
+ * The token rule still holds and is still enforced by `tokens.test.ts`: no raw
+ * hex, no bare `rgba()`. Colour resolves through `theme.css` so the unlockable
+ * themes actually reskin.
+ */
+
+/* -------------------------------------------------------------------------- */
+/* Drill                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/*
+ * The drill screen.
+ *
+ * Tighter padding and gaps than the other screens on purpose: this is the one
+ * place where vertical pixels are gameplay. Every 8px given to whitespace here
+ * is 8px of look-ahead the player does not get.
+ */
+.scale-runner {
+  overflow: hidden;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.drill-header h1 {
+  font-size: 24px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.drill-stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: var(--sp-4);
+  min-height: 0;
+}
+
+/*
+ * The HUD column: fixed cabinet furniture.
+ *
+ * A recessed strip down the left side of the playfield with its own inset face,
+ * so it reads as part of the machine surrounding the well rather than as a
+ * sidebar of widgets sitting next to a canvas.
+ */
+.drill-hud {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) 0;
+  border-right: 1px solid var(--line-subtle);
+  min-width: 0;
+}
+
+.lane-column {
+  display: flex;
+  flex-direction: column;
+  /* No gap between the well and the diagram: they are spatially locked, and a
+     gap between them is a gap in the pitch mapping the player has to bridge. */
+  gap: 0;
+  min-height: 0;
+}
+
+/* Everything below the keyboard is annotation and gets its spacing back. */
+.lane-column > .evenness-ribbon {
+  margin-top: var(--sp-3);
+}
+
+/*
+ * The playfield well.
+ *
+ * A hard-edged vertical shaft cut into the cabinet face — the single most
+ * important piece of geometry in the app. Deliberately squared off rather than
+ * rounded, deliberately blacker than every surface around it, and deliberately
+ * inset-shadowed at the top so the notes read as descending *out of* something
+ * rather than as appearing at a boundary.
+ *
+ * `--chamfer-sm` rather than `md`: the well is machined tighter than the panels
+ * around it, which is what makes it read as the precision part.
+ */
+.lane-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    calc(100% - var(--chamfer-sm)) 0,
+    100% var(--chamfer-sm),
+    100% 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+  background:
+    linear-gradient(180deg, rgb(var(--neon-cyan-rgb) / 0.05), transparent 22%),
+    linear-gradient(180deg, var(--bg-well), var(--bg-inset));
+  box-shadow:
+    inset 0 18px 34px rgb(var(--void-rgb) / 0.95),
+    inset 0 0 0 1px rgb(var(--neon-cyan-rgb) / 0.07);
+  overflow: hidden;
+}
+
+/*
+ * On screen shake, and why there is none here.
+ *
+ * The feel rules allow shake, scaled by combo tier, as a transform on a wrapper
+ * — and are explicit that it must never be applied to an element containing the
+ * hit line, because the player is *aiming* at that line and moving the target is
+ * an unfair drill dressed up as juice.
+ *
+ * On this screen every candidate wrapper contains the lane: the frame is the
+ * lane, and `.lane-column` locks the lane to the keyboard diagram beneath it, so
+ * shaking either moves the judgement line or breaks the pitch mapping that makes
+ * the diagram readable. A wrapper that satisfies the rule would have to exclude
+ * both, which leaves nothing worth shaking.
+ *
+ * So the escalation is carried by things that do not move the target: the well's
+ * bloom, the note glow, the background grid and the overdrive fringe on the
+ * counter — all keyed off the same `--combo-intensity` / `--combo-overdrive`
+ * curve. Recorded here rather than left as an absence, so the next person does
+ * not add a shake to `.lane-frame` and quietly make the drill unfair.
+ */
+
+.note-lane {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/*
+ * Overlays inside the well.
+ *
+ * No `backdrop-filter: blur()` here any more. It was on the count-off path, and
+ * a blur over a full-size canvas is a per-frame GPU cost on the one surface that
+ * cannot afford one; an opaque scrim reads the same and costs nothing.
+ */
+.lane-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-5);
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 45%, rgb(var(--void-rgb) / 0.6), transparent 70%),
+    rgb(var(--void-rgb) / 0.9);
+}
+
+.start-prompt {
+  text-align: center;
+  max-width: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  align-items: center;
+}
+
+.start-prompt h2 {
+  font-size: var(--numeral-md);
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+}
+
+.count-off {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/*
+ * The count-off digit.
+ *
+ * Hollow rather than solid: an outlined numeral at 160px reads as arcade
+ * furniture printed on the glass, where a filled one at the same size simply
+ * blocks the lane the player is about to have to read. The bloom sits behind
+ * the outline so it still dominates the screen.
+ */
+.count-off-digit {
+  font-size: 160px;
+  color: transparent;
+  -webkit-text-stroke: 3px var(--judge-line);
+  text-shadow: 0 0 50px rgb(var(--neon-cyan-rgb) / 0.55);
+}
+
+.count-off-label {
+  position: absolute;
+  bottom: 24%;
+  font-size: 12px;
+  letter-spacing: 0.34em;
+  color: var(--judge-line);
+}
+
+/* --------------------------------------------------------------------------
+   Judgement
+
+   Punched in over the lane, never faded. The word is short, all-caps and set at
+   display weight, because it has to be readable in peripheral vision by someone
+   whose eyes are locked on the judgement line.
+
+   Positioned *above* the line rather than on it: text over the line would sit
+   exactly where the next note is arriving, and hiding the target behind a
+   compliment is the worst possible trade.
+   -------------------------------------------------------------------------- */
+
+.judgement {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 15%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.judgement-word {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--numeral-md);
+  letter-spacing: 0.16em;
+  line-height: 1;
+  color: var(--judge-line);
+  text-shadow: 0 0 22px currentColor;
+  opacity: 0;
+}
+
+/*
+ * The punch, then the hold, then out.
+ *
+ * Two animations on one element: `punch-in` over `--judge-pop-ms` (120 ms, the
+ * documented ceiling — past that it stops being an impact and starts being a
+ * transition), then a delayed fade so the word clears before the next note needs
+ * the space. The class is removed and re-added in JS to restart it, which is
+ * what makes two consecutive PERFECTs punch twice instead of sitting still.
+ */
+.judgement-live {
+  animation:
+    punch-in var(--judge-pop-ms) cubic-bezier(0.2, 1.4, 0.4, 1) forwards,
+    judgement-out 140ms ease-in var(--judge-hold-ms) forwards;
+}
+
+@keyframes judgement-out {
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+.judge-perfect {
+  color: var(--judge-perfect);
+}
+
+.judge-great {
+  color: var(--judge-great);
+}
+
+.judge-good {
+  color: var(--judge-good);
+}
+
+/* A late note is amber, not red. It is a timing fact to correct, not an error
+   to be scolded for — the same reason the word itself reads LATE, not MISS. */
+.judge-miss {
+  color: var(--judge-good);
+}
+
+.judgement-delta {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: var(--text-dim);
+}
+
+.delta-early {
+  color: var(--neon-magenta);
+}
+
+.delta-late {
+  color: var(--neon-amber);
+}
+
+/* --------------------------------------------------------------------------
+   Combo counter
+
+   The largest number on the screen, and permanently on it. It does not appear
+   on a hit and fade — it sits in the same place at the same size for the whole
+   attempt and only its value changes. That is what makes it an instrument
+   rather than a notification.
+   -------------------------------------------------------------------------- */
+
+.hud-combo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.combo-caption {
+  color: var(--text-faint);
+}
+
+/*
+ * The digits sit in a fixed-height slot.
+ *
+ * Reserved rather than fitted: the number goes from one digit to three over an
+ * attempt, and a slot that grows with it would shove the whole HUD column
+ * downward mid-run. Fixed height plus tabular figures means the counter is
+ * completely still except for the digits themselves.
+ */
+.combo-readout {
+  height: var(--numeral-lg);
+  display: flex;
+  align-items: center;
+}
+
+.combo-value {
+  font-size: var(--numeral-lg);
+  color: var(--text-bright);
+  /* Slight optical overhang, so the digits align with the label's left edge
+     rather than with their own sidebearing. */
+  margin-left: -0.04em;
+}
+
+.combo-readout.tier-1 .combo-value {
+  color: var(--neon-lime);
+  text-shadow: 0 0 16px rgb(var(--neon-lime-rgb) / 0.5);
+}
+
+.combo-readout.tier-2 .combo-value {
+  color: var(--neon-cyan);
+  text-shadow: 0 0 20px rgb(var(--neon-cyan-rgb) / 0.6);
+}
+
+.combo-readout.tier-3 .combo-value {
+  color: var(--neon-magenta);
+  text-shadow: 0 0 24px rgb(var(--neon-magenta-rgb) / 0.65);
+}
+
+/*
+ * Top tier, plus overdrive.
+ *
+ * `--overdrive` is set inline from `overdriveIntensity(combo)`, which is 0 until
+ * combo 100 and reaches 1 at 250. Past the top tier there is no fifth stem to
+ * add, so the escalation has to be visual: the counter gains a chromatic split
+ * that widens with the run. A 200-combo therefore looks different from a
+ * 100-combo even though the mix is identical.
+ */
+.combo-readout.tier-4 .combo-value {
+  color: var(--neon-amber);
+  text-shadow:
+    calc(-3px * var(--overdrive, 0)) 0 0 rgb(var(--neon-magenta-rgb) / 0.9),
+    calc(3px * var(--overdrive, 0)) 0 0 rgb(var(--neon-cyan-rgb) / 0.9),
+    0 0 calc(30px + 24px * var(--overdrive, 0)) rgb(var(--neon-amber-rgb) / 0.8);
+}
+
+.combo-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.combo-best strong {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   Stem indicator
+
+   A row of cabinet LEDs. Each slot is either dark or lit, because the fact is
+   binary — a chip with a subtle border change is not a state indicator, it is a
+   thing you have to squint at.
+   -------------------------------------------------------------------------- */
+
+.stem-indicator {
+  display: flex;
+  gap: 3px;
+}
+
+.stem-pip {
+  flex: 1;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  padding: 4px 0;
+  background: var(--bg-inset);
+  border: 1px solid var(--line-subtle);
+  border-top-width: 2px;
+  border-top-color: var(--text-faint);
+  color: var(--text-faint);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
+}
+
+.stem-on {
+  border-color: var(--accent-primary);
+  border-top-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-inset));
+  box-shadow: inset 0 3px 10px rgb(var(--neon-cyan-rgb) / 0.28);
+}
+
+/* --------------------------------------------------------------------------
+   Live counters
+
+   Ranked by size, not laid out evenly. Accuracy is the number the player checks
+   mid-run; the note count is a position indicator; perfect count is a tally. An
+   even row of three identically-sized figures would be three numbers to read
+   instead of one to glance at.
+   -------------------------------------------------------------------------- */
+
+.live-stats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.stat-value {
+  font-size: var(--numeral-sm);
+  color: var(--text-bright);
+}
+
+/* The denominator recedes: "12/34" is one reading, not two numbers. */
+.stat-of {
+  color: var(--text-faint);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.stat-label {
+  color: var(--text-dim);
+}
+
+/* --------------------------------------------------------------------------
+   Evenness ribbon
+
+   The thing the player is actually training, so it earns real design rather
+   than a bordered box. Evenness of touch is the central technical goal of the
+   scale material, and the whole value of this strip is that a spike at a
+   thumb-under crossing is visible the instant it happens.
+
+   The mean line is the reference; a perfectly even run is a flat row of dots
+   sitting on it. Everything here is positioned, nothing is animated per frame.
+   -------------------------------------------------------------------------- */
+
+.evenness-ribbon {
+  position: relative;
+  height: 56px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgb(var(--neon-cyan-rgb) / 0.05) 0 1px,
+      transparent 1px 24px
+    ),
+    var(--bg-well);
+  overflow: hidden;
+}
+
+/* Dashed, so it reads as a reference line rather than as data. */
+.ribbon-mean {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--line-strong) 0 5px,
+    transparent 5px 10px
+  );
+}
+
+/* Square pips, matching the note blocks in the well above. Round dots would be
+   the only circular thing on the drill screen. */
+.ribbon-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  margin-bottom: -2.5px;
+  border-radius: 0;
+}
+
+.dot-even {
+  background: var(--ok);
+  box-shadow: 0 0 6px var(--ok);
+}
+
+.dot-uneven {
+  background: var(--warn);
+  box-shadow: 0 0 6px var(--warn);
+}
+
+.ribbon-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: var(--track-label);
+  color: var(--text-faint);
+}
+
+.keyboard-hint {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+/* --------------------------------------------------------------------------
+   Keyboard diagram
+
+   This block previously hardcoded nine opaque hex values, in direct violation of
+   this file's own header rule. That is not a cosmetic slip. Unlockable visual
+   themes are a shipped feature, and the diagram is the app's entire substitute
+   for staff notation — a hardcoded key colour means the second-most-looked-at
+   surface in the game silently refuses to reskin, and the unlock looks broken.
+
+   Every value now resolves through `--key-*` in `theme.css`, and the four
+   states (rest / in-scale / target / held) are derived from those with
+   `color-mix()` rather than being nine independent literals, so a theme that
+   changes the ivory changes all four consistently instead of three of them.
+
+   Spatially locked to the lane above it: same width, same key positions, sitting
+   flush against the well with no gap, so the mapping from a falling block to a
+   physical key is read rather than worked out.
+   -------------------------------------------------------------------------- */
+
+.keyboard {
+  position: relative;
+  width: 100%;
+  border-radius: 0;
+  background: var(--bg-well);
+  border: 1px solid var(--line-strong);
+  border-top: none;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    var(--chamfer-sm) 100%,
+    0 calc(100% - var(--chamfer-sm))
+  );
+  overflow: hidden;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.key {
+  position: absolute;
+  top: 0;
+  /* Only compositor-safe properties transition. 60 ms is deliberately at the
+     edge of perceptible: a key that lights up slowly feels like input lag even
+     when the audio was instant. */
+  transition:
+    background-color 60ms linear,
+    box-shadow 60ms linear;
+}
+
+.key-white {
+  height: 100%;
+  background: linear-gradient(180deg, var(--key-white-top), var(--key-white-bottom));
+  border: 1px solid var(--key-edge);
+  border-radius: 0 0 2px 2px;
+  z-index: 1;
+}
+
+.key-black {
+  height: 62%;
+  background: linear-gradient(180deg, var(--key-black-top), var(--key-black-bottom));
+  border: 1px solid var(--key-edge);
+  border-radius: 0 0 2px 2px;
+  z-index: 2;
+  /* A real black key stands proud of the whites. One shadow sells that, and it
+     is static, so it never lands on a per-frame path. */
+  box-shadow: 0 2px 4px rgb(var(--void-rgb) / 0.7);
+}
+
+/* In-scale: orientation, not instruction. Faint enough that a target key
+   remains unmistakably brighter. */
+.key-in-scale.key-white {
+  background: linear-gradient(180deg, var(--key-white-top), var(--key-scale-white));
+}
+
+.key-in-scale.key-black {
+  background: linear-gradient(
+    180deg,
+    var(--key-scale-black),
+    color-mix(in srgb, var(--key-scale-black) 55%, var(--key-black-bottom))
+  );
+}
+
+/* The note being asked for. Keyed to `--key-target`, which is `--judge-line`,
+   so the lane and the diagram agree on what "play this" looks like. */
+.key-target.key-white {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-target) 25%, var(--key-white-top)),
+    var(--key-target)
+  );
+  box-shadow: inset 0 0 12px rgb(var(--neon-cyan-rgb) / 0.75);
+}
+
+.key-target.key-black {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-target) 55%, var(--key-black-bottom)),
+    color-mix(in srgb, var(--key-target) 28%, var(--key-black-bottom))
+  );
+  box-shadow: inset 0 0 12px rgb(var(--neon-cyan-rgb) / 0.65);
+}
+
+/* A key under the player's hand right now. A distinct hue from the target so a
+   held-but-not-asked-for note is legible as its own state at a glance. */
+.key-held.key-white {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-held) 40%, var(--key-white-top)),
+    var(--key-held)
+  );
+  box-shadow: inset 0 0 16px color-mix(in srgb, var(--key-held) 85%, transparent);
+}
+
+.key-held.key-black {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-held) 55%, var(--key-black-bottom)),
+    color-mix(in srgb, var(--key-held) 30%, var(--key-black-bottom))
+  );
+  box-shadow: inset 0 0 14px color-mix(in srgb, var(--key-held) 70%, transparent);
+}
+
+/*
+ * Letter names on the white keys.
+ *
+ * Mono rather than body font, because these are the app's replacement for
+ * notation and they have to read as data. `Bb`, never `H` — the spelling itself
+ * is decided upstream in `core/theory`, which carries the key context.
+ */
+.key-label {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--key-label);
+  pointer-events: none;
+}

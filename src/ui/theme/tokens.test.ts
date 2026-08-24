@@ -17,14 +17,24 @@
  * offending rule today.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const THEME_DIR = join(import.meta.dirname, '.');
 
-/** Stylesheets that must resolve every colour through `theme.css`. */
-const CONSUMER_SHEETS = ['components.css', 'progression.css', 'stats.css'];
+/**
+ * Stylesheets that must resolve every colour through `theme.css`.
+ *
+ * Enumerated by reading the directory rather than by hand. The list was a
+ * literal when there was one consumer sheet; after `components.css` was split
+ * per screen, a hand-maintained list would quietly stop covering a new sheet the
+ * moment someone added one — and an unenforced sheet is exactly where a
+ * hardcoded colour survives a re-skin.
+ */
+const CONSUMER_SHEETS = readdirSync(THEME_DIR)
+  .filter((name) => name.endsWith('.css') && name !== 'theme.css')
+  .sort();
 
 function read(name: string): string {
   return readFileSync(join(THEME_DIR, name), 'utf8');
@@ -70,14 +80,39 @@ describe('theme.css defines what the consumers reference', () => {
   );
 
   it.each(CONSUMER_SHEETS)('%s references no undefined token', (name) => {
-    const used = new Set(
-      [...withoutComments(read(name)).matchAll(/var\((--[a-z0-9-]+)/gi)].map((m) => m[1])
+    const css = withoutComments(read(name));
+
+    /*
+     * Three ways a `var()` can be legitimately satisfied, and the check is
+     * wrong without all three.
+     *
+     * A sheet may declare a property locally — `battle.css` scopes
+     * `--battle-numeral-leading` to `.battle-screen` deliberately, because it
+     * is a fact about one font on one screen rather than part of the shared
+     * palette. A sheet may also supply a fallback, `var(--room-accent,
+     * var(--workshop-accent))`, where the property is set from JS at runtime
+     * and the fallback is what makes that safe.
+     *
+     * Counting either as a violation would push genuinely correct CSS into
+     * `theme.css` just to satisfy the test, which is how a palette contract
+     * turns into a dumping ground.
+     */
+    const localDeclared = new Set(
+      [...css.matchAll(/^\s*(--[a-z0-9-]+)\s*:/gim)].map((match) => match[1])
+    );
+    const withFallback = new Set(
+      [...css.matchAll(/var\((--[a-z0-9-]+)\s*,/gi)].map((match) => match[1])
     );
 
-    // A `var()` naming a property that does not exist resolves to `initial` and
-    // renders as *something* — usually black, or an inherited value — so this
-    // failure mode is invisible in a screenshot and obvious here.
-    const missing = [...used].filter((token) => !declared.has(token));
+    const used = new Set([...css.matchAll(/var\((--[a-z0-9-]+)/gi)].map((m) => m[1]));
+
+    // A `var()` naming a property that exists nowhere and has no fallback
+    // resolves to `initial`. Depending on the property that either drops the
+    // declaration entirely or renders as something plausible-but-wrong, so the
+    // failure is invisible in a screenshot and obvious here.
+    const missing = [...used].filter(
+      (token) => !declared.has(token) && !localDeclared.has(token) && !withFallback.has(token)
+    );
     expect(missing).toEqual([]);
   });
 

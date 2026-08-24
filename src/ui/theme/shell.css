@@ -1,0 +1,160 @@
+/*
+ * App shell: screens, buttons, notices, the boot screen.
+ * 
+ * The furniture every screen sits inside. Owned by the shell, not by any one
+ * feature, so a screen restyle never has to reach in here.
+ *
+ * Split out of the former 1,980-line `components.css`. That file had grown to
+ * cover five unrelated screens, which made it the one file every visual change
+ * had to touch and therefore the one file two changes could not touch at once.
+ *
+ * The token rule still holds and is still enforced by `tokens.test.ts`: no raw
+ * hex, no bare `rgba()`. Colour resolves through `theme.css` so the unlockable
+ * themes actually reskin.
+ */
+
+/*
+ * Component styles.
+ *
+ * Every value here resolves to a custom property from `theme.css`. No raw hex
+ * colours, and no bare `rgba()` literals either — a glow written as
+ * `rgba(34, 231, 255, 0.3)` is a hardcoded colour in a disguise, and it would
+ * survive a re-skin while everything around it changed. Translucency goes
+ * through the `*-rgb` channel tokens instead: `rgb(var(--neon-cyan-rgb) / 0.3)`.
+ *
+ * Re-skinning the app must remain a matter of editing the variable block alone,
+ * which is what keeps the teaching logic safe from a future restyle — and what
+ * makes the unlockable visual themes a feature rather than a broken promise.
+ */
+
+.app-main {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  overflow: hidden;
+}
+
+.screen-wrapper {
+  height: 100%;
+}
+
+.screen {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  padding: var(--sp-6);
+  overflow-y: auto;
+}
+
+/*
+ * The wordmark.
+ *
+ * Set as a marquee rather than as a heading: heavy, widely tracked, with a
+ * chromatic split behind it. The split is two offset shadows in the two accent
+ * colours, which is the cheapest honest way to get the misconverged-CRT look
+ * without a filter — and `text-shadow` here is static, so it never lands on a
+ * per-frame path.
+ */
+.app-title {
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  color: var(--text-bright);
+  text-shadow:
+    -2px 0 0 rgb(var(--neon-magenta-rgb) / 0.85),
+    2px 0 0 rgb(var(--neon-cyan-rgb) / 0.85),
+    0 0 24px rgb(var(--neon-cyan-rgb) / 0.5);
+}
+
+.boot-screen {
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.dim {
+  color: var(--text-dim);
+}
+
+/*
+ * The primary action.
+ *
+ * Solid accent on near-black text, cut across the *opposite* diagonal from an
+ * ordinary button so the one thing the player is meant to press does not read as
+ * another button in the row. It also breathes while idle: a screen where nothing
+ * moves reads as a mockup, and the CTA is the right place to spend that.
+ */
+.primary {
+  border-color: var(--accent-primary);
+  color: var(--bg-void);
+  background: linear-gradient(
+    180deg,
+    var(--accent-primary),
+    color-mix(in srgb, var(--accent-primary) 78%, var(--bg-void))
+  );
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+  animation: cta-breathe 3.6s ease-in-out infinite;
+}
+
+.primary:hover:not(:disabled) {
+  color: var(--bg-void);
+  box-shadow: 0 0 26px rgb(var(--neon-cyan-rgb) / 0.6);
+}
+
+/* No cut, no fill: a text affordance rather than a plate. */
+.ghost-button {
+  background: none;
+  border-color: transparent;
+  color: var(--text-dim);
+  padding: var(--sp-1) var(--sp-2);
+  font-size: 12px;
+  letter-spacing: var(--track-label);
+  clip-path: none;
+}
+
+.ghost-button:hover:not(:disabled) {
+  color: var(--accent-primary);
+  box-shadow: none;
+}
+
+.button-row {
+  display: flex;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text-normal);
+}
+
+.notice-bad {
+  border-color: var(--bad);
+}
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  color: var(--text-normal);
+}
