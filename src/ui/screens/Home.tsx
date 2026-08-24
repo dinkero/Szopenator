@@ -97,13 +97,23 @@ export function Home({
   return (
     <div className="screen home">
       <header className="home-header">
-        <div>
+        <div className="home-marque">
           <h1 className="app-title">SZOPENATOR</h1>
-          <p className="dim">Practice, but make it a game.</p>
+          {/* Set as the cabinet's marquee subtitle rather than as body copy —
+              on a real machine this line is silkscreened under the logo. */}
+          <p className="home-tagline">Practice, but make it a game</p>
         </div>
         <div className="home-header-right">
           <MidiControls />
-          <div className="home-nav">
+          {/*
+           * The mode select.
+           *
+           * A single joined rail rather than five separate buttons with gaps:
+           * these are the machine's modes, and a cabinet presents its modes as
+           * one bank of switches. Settings stays outside the rail because it is
+           * not a mode — it is the service panel.
+           */}
+          <nav className="home-nav" aria-label="Modes">
             <button type="button" onClick={onOpenSkillTree}>
               Skill tree
             </button>
@@ -119,8 +129,8 @@ export function Home({
             <button type="button" onClick={onOpenStats}>
               Stats
             </button>
-          </div>
-          <button type="button" onClick={onOpenSettings}>
+          </nav>
+          <button type="button" className="ghost-button" onClick={onOpenSettings}>
             Settings
           </button>
         </div>

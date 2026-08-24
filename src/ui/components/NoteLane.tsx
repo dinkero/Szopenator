@@ -1,18 +1,33 @@
 /**
  * The falling-note piano-roll lane.
  *
- * Notes descend towards a hit line at the bottom, aligned horizontally with the
- * 88-key diagram beneath. This is the app's substitute for staff notation:
- * position means pitch, vertical distance means time, and the prescribed finger
- * number rides on each block.
+ * Notes descend towards a judgement line at the bottom, aligned horizontally
+ * with the 88-key diagram beneath. This is the app's substitute for staff
+ * notation: position means pitch, vertical distance means time, and the
+ * prescribed finger number rides on each block.
  *
  * Rendered to a canvas, driven by `requestAnimationFrame`, and reading the
  * attempt clock directly rather than from React state. At sixteenth notes a
  * React re-render per frame would drop frames, and the feel rules require 60fps
  * with nothing blocking input.
  *
+ * Visually this is a *hard-edged vertical well*, per the primary arcade
+ * reference. Concretely that means:
+ *
+ *  - **Blocks are rectangles.** Rounded note blocks were the single strongest
+ *    "themed web app" tell in the playfield. A cabinet draws hard quads with a
+ *    lit leading edge, and the leading edge is doing real work: it is the exact
+ *    pixel row the player is aiming at the judgement line with.
+ *  - **The judgement line is the brightest thing on the screen**, by a margin,
+ *    and it is a *bar* with bloom rather than a hairline. Everything else in the
+ *    well is dimmer than it on purpose.
+ *  - **Bar lines outrank beat lines.** A grid of identical lines carries no
+ *    pulse; a brighter line every four beats is what makes the metre visible
+ *    before a note arrives.
+ *
  * The fingering shown here is *prescribed*. MIDI cannot report which finger
- * pressed a key, so these numbers are guidance and are never scored.
+ * pressed a key, so these numbers are guidance and are never scored — and the
+ * ghost pass deliberately draws none at all.
  */
 
 import { useEffect, useRef } from 'react';
@@ -25,6 +40,10 @@ import {
 import type { NoteTimeline } from '../../core/exercise/timeline';
 import type { GhostAttempt } from '../../core/ghost/ghost';
 import type { TimingGrade } from '../../core/scoring/scoring';
+// Read, never edited. The lane escalates on the *same* curve the mix does, so
+// the well brightening and a stem entering are one event rather than two
+// systems that happen to agree.
+import { comboIntensity, overdriveIntensity } from '../../audio/stems';
 
 export interface NoteLaneProps {
   readonly timeline: NoteTimeline;
@@ -48,6 +67,18 @@ export interface NoteLaneProps {
    * than detected — a replay cannot reveal which finger was used.
    */
   readonly ghost?: GhostAttempt | null;
+  /**
+   * Current combo, for escalation inside the playfield.
+   *
+   * A plain number rather than a live signal, and read *from a ref* by the draw
+   * loop: the lane must never re-render per frame, but it also must not be the
+   * one part of the screen that stops responding when the player is 80 notes
+   * into a clean run. Combo changes at most once per note, so a prop is cheap.
+   *
+   * Optional and defaulted, so callers with no notion of a combo — the tests,
+   * any future preview — get a calm lane rather than a broken one.
+   */
+  readonly combo?: number;
 }
 
 /** Colours are read from CSS variables so the theme stays restylable. */
@@ -56,6 +87,42 @@ function themeColour(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return value === '' ? fallback : value;
 }
+
+/**
+ * Bar length in beats, for the accented gridline.
+ *
+ * Every drill in the app is in four, and the timeline carries no time signature
+ * to ask. Stated as a named constant rather than a bare `4` so that when a
+ * metre other than 4/4 does arrive, the thing to change is findable.
+ */
+const BEATS_PER_BAR = 4;
+
+/** How far the judgement line sits off the floor of the well, in pixels. */
+const JUDGE_LINE_INSET_PX = 30;
+
+/** Half-height of the machined bracket at each end of the judgement line. */
+const JUDGE_BRACKET_PX = 9;
+
+/** Height of a note block's lit leading edge — the part the player aims. */
+const NOTE_EDGE_PX = 4;
+
+/*
+ * Particle budget.
+ *
+ * Hard ceiling, allocated once. 96 is roughly four simultaneous perfect bursts
+ * before the pool saturates, which at sixteenth notes is more overlap than the
+ * drill can actually produce; past that, bursts are dropped rather than queued.
+ * Dropping juice is always the correct response to load here — a dropped frame
+ * is felt by the player as a timing error, and a dropped spark is not felt at
+ * all.
+ */
+const SPARK_POOL_SIZE = 96;
+const SPARKS_PERFECT = 10;
+const SPARKS_HIT = 5;
+const SPARK_SIZE_PX = 3;
+
+/** Downward acceleration, in px/ms². Tuned so a spark arcs within its lifetime. */
+const SPARK_GRAVITY = 0.00035;
 
 /**
  * The canvas `font` shorthand for the display face, at a given weight and size.
@@ -79,6 +146,7 @@ export function NoteLane({
   lookAheadMs = 2600,
   active,
   ghost = null,
+  combo = 0,
 }: NoteLaneProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -92,13 +160,15 @@ export function NoteLane({
   // The ghost rides a ref too, so toggling it on or off never restarts the draw
   // loop mid-attempt.
   const ghostRef = useRef(ghost);
+  const comboRef = useRef(combo);
 
   useEffect(() => {
     elapsedRef.current = elapsedMs;
     resolvedRef.current = resolved;
     activeRef.current = active;
     ghostRef.current = ghost;
-  }, [elapsedMs, resolved, active, ghost]);
+    comboRef.current = combo;
+  }, [elapsedMs, resolved, active, ghost, combo]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -117,12 +187,17 @@ export function NoteLane({
       line: themeColour('--line-strong', 'rgba(140,160,210,0.3)'),
       text: themeColour('--text-bright', '#f2f6ff'),
       ghost: themeColour('--grade-ghost', '#a86bff'),
+      // The judgement line is its own token, kept apart from `--grade-perfect`
+      // so the line the player aims at and the colour a perfect note turns can
+      // be tuned independently. They happen to coincide today.
+      judge: themeColour('--judge-line', '#22e7ff'),
+      well: themeColour('--bg-well', '#02030a'),
     };
 
     // Resolved once per draw-loop setup, not per frame: reading a computed style
     // forces a style recalculation, which is not something to do 60 times a
     // second inside the note lane.
-    const fingerFont = themeFont(600, 11);
+    const fingerFont = themeFont(700, 11);
 
     let frame = 0;
 
@@ -154,6 +229,61 @@ export function NoteLane({
       return { x: (index - 0.29) * whiteWidth, w: whiteWidth * 0.58 };
     };
 
+    /*
+     * The spark pool.
+     *
+     * Allocated once, here, and never grown. A hit at sixteenth notes that
+     * allocates is a GC hitch, and a GC hitch inside the drill is felt by the
+     * player as a timing error rather than seen as a stutter — which makes it a
+     * correctness problem, not a performance nicety.
+     *
+     * Dead sparks are recycled by scanning for the first expired slot; when the
+     * pool is full, the burst is simply dropped. Dropping juice under load is
+     * the right failure mode, because the alternative is dropping frames.
+     */
+    const sparks = Array.from({ length: SPARK_POOL_SIZE }, () => ({
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      bornMs: -1,
+      lifeMs: 0,
+      colour: colours.perfect,
+    }));
+
+    /*
+     * Which note indices have already thrown a spark.
+     *
+     * The lane learns about a hit by diffing the resolved map it is already
+     * given, rather than by having hits pushed into React state and back down —
+     * which would be a re-render per note on the one component that must not
+     * re-render per frame. The set is owned by the draw loop and dies with it.
+     */
+    const sparked = new Set<number>();
+
+    const emitSparks = (x: number, y: number, colour: string, count: number): void => {
+      let emitted = 0;
+      const nowMs = performance.now();
+
+      for (const spark of sparks) {
+        if (emitted >= count) break;
+        if (spark.bornMs >= 0 && nowMs - spark.bornMs < spark.lifeMs) continue;
+
+        // Fanned upward from the judgement line: a hit throws debris back up the
+        // well, against the direction the notes are travelling, so the burst
+        // reads as an impact rather than as more falling notes.
+        const spread = (emitted / Math.max(1, count)) * Math.PI - Math.PI / 2;
+        spark.x = x;
+        spark.y = y;
+        spark.vx = Math.sin(spread) * 0.09;
+        spark.vy = -Math.abs(Math.cos(spread)) * 0.13 - 0.03;
+        spark.bornMs = nowMs;
+        spark.lifeMs = 260 + emitted * 12;
+        spark.colour = colour;
+        emitted += 1;
+      }
+    };
+
     const draw = (): void => {
       const rect = canvas.getBoundingClientRect();
       const width = rect.width;
@@ -162,32 +292,145 @@ export function NoteLane({
       context.clearRect(0, 0, width, height);
 
       const now = elapsedRef.current();
-      const hitLineY = height - 26;
+      const currentCombo = comboRef.current;
+      const intensity = comboIntensity(currentCombo);
+      const overdrive = overdriveIntensity(currentCombo);
 
-      // Beat gridlines, so the pulse is visible even before a note arrives.
+      // The judgement line sits high enough off the floor to leave room for its
+      // own bloom; it is furniture, at a fixed offset, exactly as on a cabinet.
+      const hitLineY = height - JUDGE_LINE_INSET_PX;
+
+      /*
+       * Key columns.
+       *
+       * The well is divided into the same lanes as the diagram beneath it, with
+       * the black-key lanes recessed. Without this the playfield is an
+       * undifferentiated dark rectangle and a note's horizontal position carries
+       * no meaning until it is next to another note.
+       *
+       * Drawn as wide vertical strokes rather than filled rectangles. That is
+       * not incidental: it keeps the whole static frame — columns, grid, line —
+       * on `stroke`, so `fill` in this canvas means "a note", which is what the
+       * lane's tests are entitled to assume.
+       */
+      const whiteWidth = width / Math.max(1, whiteKeyCount);
+      context.strokeStyle = colours.well;
+      context.globalAlpha = 0.75;
+      for (let note = fromNote; note <= toNote; note += 1) {
+        if (!isBlackKey(note)) continue;
+        const { x, w } = xForNote(note, width);
+        context.lineWidth = w;
+        context.beginPath();
+        context.moveTo(x + w / 2, 0);
+        context.lineTo(x + w / 2, hitLineY);
+        context.stroke();
+      }
+
+      // Hairline separators between the white lanes.
       context.strokeStyle = colours.line;
       context.lineWidth = 1;
+      context.globalAlpha = 0.16;
+      for (let i = 1; i < whiteKeyCount; i += 1) {
+        context.beginPath();
+        context.moveTo(i * whiteWidth, 0);
+        context.lineTo(i * whiteWidth, hitLineY);
+        context.stroke();
+      }
+
+      /*
+       * The rhythmic grid.
+       *
+       * Beats and bars are drawn at different weights on purpose. A grid of
+       * identical lines is wallpaper; an accented line every four beats is a
+       * *metre*, and it lets the player find the downbeat before a note has
+       * arrived — which is the whole reason the grid is visible during the
+       * count-off at all.
+       */
       const beatMs = timeline.msPerBeat;
+      const barMs = beatMs * BEATS_PER_BAR;
       const firstBeat = Math.floor(now / beatMs) * beatMs;
+
       for (let t = firstBeat; t < now + lookAheadMs; t += beatMs) {
         const y = hitLineY - ((t - now) / lookAheadMs) * hitLineY;
         if (y < 0 || y > hitLineY) continue;
-        context.globalAlpha = 0.25;
+
+        // A bar line is a beat that lands on a multiple of the bar length.
+        // Rounded before the modulo because `t` accumulates float error over a
+        // long run, and a downbeat that drifts into dimness halfway through an
+        // attempt is worse than no accent at all.
+        const isBar = Math.abs(Math.round(t / barMs) * barMs - t) < 1;
+
+        context.strokeStyle = isBar ? colours.judge : colours.line;
+        context.lineWidth = isBar ? 1.5 : 1;
+        context.globalAlpha = isBar ? 0.22 : 0.13;
         context.beginPath();
         context.moveTo(0, y);
         context.lineTo(width, y);
         context.stroke();
       }
-      context.globalAlpha = 1;
 
-      // The hit line itself.
-      context.strokeStyle = colours.perfect;
-      context.lineWidth = 2;
-      context.globalAlpha = 0.8;
+      /*
+       * The judgement line.
+       *
+       * The brightest thing in the app, and drawn in three passes so it is: a
+       * wide soft bloom, a mid-weight body, then a hard one-pixel core. A single
+       * hairline reads as a divider; this reads as something emitting light,
+       * which is what makes the eye rest on it rather than on the notes.
+       *
+       * Bloom scales with the combo through both channels, so the line the
+       * player is aiming at is also the thing that shows them how well they are
+       * doing — no separate indicator to look away at.
+       */
+      const bloom = 10 + 14 * intensity + 16 * overdrive;
+
+      context.strokeStyle = colours.judge;
+      context.shadowColor = colours.judge;
+
+      context.shadowBlur = bloom;
+      context.globalAlpha = 0.28 + 0.22 * intensity;
+      context.lineWidth = 8;
       context.beginPath();
       context.moveTo(0, hitLineY);
       context.lineTo(width, hitLineY);
       context.stroke();
+
+      context.globalAlpha = 0.85;
+      context.lineWidth = 2.5;
+      context.beginPath();
+      context.moveTo(0, hitLineY);
+      context.lineTo(width, hitLineY);
+      context.stroke();
+
+      context.shadowBlur = 0;
+      context.strokeStyle = colours.text;
+      context.globalAlpha = 0.9;
+      context.lineWidth = 1;
+      context.beginPath();
+      context.moveTo(0, hitLineY);
+      context.lineTo(width, hitLineY);
+      context.stroke();
+
+      /*
+       * Gutter brackets at both ends of the line.
+       *
+       * Small, and worth the four strokes: they turn the line from a graph axis
+       * into a piece of machined furniture bolted to the sides of the well. This
+       * is most of the difference between "chart" and "cabinet".
+       */
+      context.strokeStyle = colours.judge;
+      context.lineWidth = 3;
+      context.globalAlpha = 0.9;
+      for (const [x, direction] of [
+        [0, 1],
+        [width, -1],
+      ] as const) {
+        context.beginPath();
+        context.moveTo(x, hitLineY - JUDGE_BRACKET_PX);
+        context.lineTo(x + direction * JUDGE_BRACKET_PX * 0.6, hitLineY);
+        context.lineTo(x, hitLineY + JUDGE_BRACKET_PX);
+        context.stroke();
+      }
+
       context.globalAlpha = 1;
 
       // Ghost notes first, so they sit *behind* the notes being asked for.
@@ -253,20 +496,61 @@ export function NoteLane({
             : colours[grade];
 
         const { x, w } = xForNote(note.note, width);
+        const blockX = x + 1;
+        const blockW = Math.max(3, w - 2);
 
-        context.globalAlpha = grade === undefined ? 0.92 : 0.55;
+        /*
+         * The block body: a hard rectangle, deliberately not a rounded one.
+         *
+         * Rounded corners were the loudest "themed web app" tell inside the
+         * playfield, and they also cost information — a rounded leading edge is
+         * literally a fuzzier answer to "where exactly does this note meet the
+         * line?", which is the only question the block exists to answer.
+         */
+        context.globalAlpha = grade === undefined ? 0.62 : 0.34;
         context.fillStyle = colour;
-        roundedRect(context, x + 1, y, Math.max(3, w - 2), noteHeight, 3);
+        hardRect(context, blockX, y, blockW, noteHeight);
+        context.fill();
+
+        /*
+         * The lit leading edge.
+         *
+         * The bottom few pixels of the block, at full strength. This is the part
+         * the player actually aims: a uniformly-filled block invites you to aim
+         * at its middle, and aiming at the middle of a long block is a late hit.
+         */
+        const edgeHeight = Math.min(NOTE_EDGE_PX, noteHeight);
+        context.globalAlpha = grade === undefined ? 1 : 0.6;
+        hardRect(context, blockX, y + noteHeight - edgeHeight, blockW, edgeHeight);
         context.fill();
 
         // Glow on the block approaching the line, so the eye is drawn to what
-        // is about to be played rather than to the whole column.
+        // is about to be played rather than to the whole column. Scales with the
+        // combo: a clean run visibly heats up the well.
         if (grade === undefined && delta < 400 && delta > -200) {
-          context.globalAlpha = 0.4;
-          context.shadowBlur = 16;
+          context.globalAlpha = 0.5;
+          context.shadowBlur = 14 + 10 * intensity;
           context.shadowColor = colour;
           context.fill();
           context.shadowBlur = 0;
+        }
+
+        /*
+         * A hit throws sparks off the judgement line.
+         *
+         * Fired from the resolved map rather than from an event, so this stays a
+         * pure function of state the lane already has. `sparked` makes it happen
+         * once per note; a retry rebuilds the whole draw loop and with it the
+         * set, so a second attempt sparks again as it should.
+         */
+        if (grade !== undefined && grade !== 'miss' && !sparked.has(note.index)) {
+          sparked.add(note.index);
+          emitSparks(
+            blockX + blockW / 2,
+            hitLineY,
+            colour,
+            grade === 'perfect' ? SPARKS_PERFECT : SPARKS_HIT
+          );
         }
 
         // The prescribed finger number, if the block is tall and wide enough to
@@ -279,6 +563,34 @@ export function NoteLane({
           context.textBaseline = 'middle';
           context.fillText(String(note.finger), x + w / 2, y + noteHeight / 2);
         }
+      }
+
+      /*
+       * The spark pass.
+       *
+       * Runs last so debris sits over the notes, and drawn as small squares
+       * rather than circles — at four pixels the two are the same picture, and
+       * a square costs three fewer trig calls per particle per frame.
+       */
+      const sparkNow = performance.now();
+      for (const spark of sparks) {
+        if (spark.bornMs < 0) continue;
+        const age = sparkNow - spark.bornMs;
+        if (age >= spark.lifeMs) continue;
+
+        const life = age / spark.lifeMs;
+        context.globalAlpha = (1 - life) * 0.9;
+        context.fillStyle = spark.colour;
+        hardRect(
+          context,
+          spark.x + spark.vx * age,
+          // Gravity, so the debris arcs instead of travelling in a straight
+          // line. A straight line reads as a laser; an arc reads as a spark.
+          spark.y + spark.vy * age + SPARK_GRAVITY * age * age,
+          SPARK_SIZE_PX,
+          SPARK_SIZE_PX
+        );
+        context.fill();
       }
 
       context.globalAlpha = 1;
@@ -310,6 +622,30 @@ function whiteKeysBefore(from: MidiNote, target: MidiNote): number {
     if (!isBlackKey(note)) count += 1;
   }
   return count;
+}
+
+/**
+ * A hard-cornered rectangle as a path.
+ *
+ * Deliberately a path rather than `fillRect`. Two reasons, both practical:
+ * the caller can fill it twice — once flat, once with a shadow — without
+ * restating the geometry, and every filled thing in this canvas goes through
+ * `beginPath`/`fill`, which keeps the draw calls uniform for the recording
+ * context the lane's tests inspect.
+ */
+function hardRect(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): void {
+  context.beginPath();
+  context.moveTo(x, y);
+  context.lineTo(x + width, y);
+  context.lineTo(x + width, y + height);
+  context.lineTo(x, y + height);
+  context.closePath();
 }
 
 function roundedRect(

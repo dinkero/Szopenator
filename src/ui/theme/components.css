@@ -2,9 +2,14 @@
  * Component styles.
  *
  * Every value here resolves to a custom property from `theme.css`. No raw hex
- * colours: re-skinning the app must remain a matter of editing the variable
- * block alone, which is what keeps the teaching logic safe from a future
- * restyle.
+ * colours, and no bare `rgba()` literals either — a glow written as
+ * `rgba(34, 231, 255, 0.3)` is a hardcoded colour in a disguise, and it would
+ * survive a re-skin while everything around it changed. Translucency goes
+ * through the `*-rgb` channel tokens instead: `rgb(var(--neon-cyan-rgb) / 0.3)`.
+ *
+ * Re-skinning the app must remain a matter of editing the variable block alone,
+ * which is what keeps the teaching logic safe from a future restyle — and what
+ * makes the unlockable visual themes a feature rather than a broken promise.
  */
 
 .app-main {
@@ -27,11 +32,24 @@
   overflow-y: auto;
 }
 
+/*
+ * The wordmark.
+ *
+ * Set as a marquee rather than as a heading: heavy, widely tracked, with a
+ * chromatic split behind it. The split is two offset shadows in the two accent
+ * colours, which is the cheapest honest way to get the misconverged-CRT look
+ * without a filter — and `text-shadow` here is static, so it never lands on a
+ * per-frame path.
+ */
 .app-title {
-  font-size: 34px;
-  letter-spacing: 0.22em;
-  color: var(--neon-cyan);
-  text-shadow: 0 0 18px rgba(34, 231, 255, 0.55);
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  color: var(--text-bright);
+  text-shadow:
+    -2px 0 0 rgb(var(--neon-magenta-rgb) / 0.85),
+    2px 0 0 rgb(var(--neon-cyan-rgb) / 0.85),
+    0 0 24px rgb(var(--neon-cyan-rgb) / 0.5);
 }
 
 .boot-screen {
@@ -44,23 +62,49 @@
   color: var(--text-dim);
 }
 
+/*
+ * The primary action.
+ *
+ * Solid accent on near-black text, cut across the *opposite* diagonal from an
+ * ordinary button so the one thing the player is meant to press does not read as
+ * another button in the row. It also breathes while idle: a screen where nothing
+ * moves reads as a mockup, and the CTA is the right place to spend that.
+ */
 .primary {
   border-color: var(--accent-primary);
   color: var(--bg-void);
-  background: var(--accent-primary);
+  background: linear-gradient(
+    180deg,
+    var(--accent-primary),
+    color-mix(in srgb, var(--accent-primary) 78%, var(--bg-void))
+  );
   font-weight: 700;
+  letter-spacing: 0.12em;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+  animation: cta-breathe 3.6s ease-in-out infinite;
 }
 
 .primary:hover:not(:disabled) {
-  box-shadow: 0 0 22px rgba(34, 231, 255, 0.55);
+  color: var(--bg-void);
+  box-shadow: 0 0 26px rgb(var(--neon-cyan-rgb) / 0.6);
 }
 
+/* No cut, no fill: a text affordance rather than a plate. */
 .ghost-button {
-  background: transparent;
+  background: none;
   border-color: transparent;
   color: var(--text-dim);
   padding: var(--sp-1) var(--sp-2);
-  font-size: 13px;
+  font-size: 12px;
+  letter-spacing: var(--track-label);
+  clip-path: none;
 }
 
 .ghost-button:hover:not(:disabled) {
@@ -144,8 +188,7 @@ kbd {
   z-index: 40;
   display: grid;
   place-items: center;
-  background: rgba(5, 6, 15, 0.72);
-  backdrop-filter: blur(3px);
+  background: rgb(var(--void-rgb) / 0.82);
 }
 
 .midi-panel {
@@ -268,16 +311,86 @@ kbd {
   gap: var(--sp-3);
 }
 
+.home-tagline {
+  margin: var(--sp-1) 0 0;
+  font-family: var(--font-display);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.32em;
+  color: var(--text-faint);
+}
+
+/*
+ * The mode rail.
+ *
+ * One joined bank of switches rather than five buttons with gaps between them.
+ * Gaps say "these are separate things you might press"; a rail says "this
+ * machine has five modes". The chamfer is applied to the rail as a whole and
+ * removed from the members, which is what makes it read as a single milled part
+ * instead of five parts touching.
+ */
+.home-nav {
+  display: flex;
+  border: 1px solid var(--line-strong);
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+}
+
+.home-nav button {
+  border: none;
+  border-right: 1px solid var(--line-subtle);
+  clip-path: none;
+  background: var(--bg-panel);
+  font-size: 12px;
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.home-nav button:last-child {
+  border-right: none;
+}
+
+.home-nav button:hover:not(:disabled) {
+  background: var(--bg-panel-raised);
+  box-shadow: inset 0 -2px 0 var(--accent-primary);
+}
+
+.home-nav button:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent-primary);
+}
+
+/*
+ * Home's top band.
+ *
+ * Two panels, deliberately unequal. The streak is a single enormous number and
+ * the level panel is a bar plus a caption; giving them equal width would be
+ * tidy and would say they matter equally, which is not true — the streak is what
+ * the daily loop is built around.
+ */
 .home-top {
   display: grid;
-  grid-template-columns: minmax(260px, 1fr) 2fr;
-  gap: var(--sp-5);
+  grid-template-columns: minmax(280px, 1fr) 1.9fr;
+  gap: var(--sp-4);
 }
 
 .streak-panel {
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
+  /* Cut on the opposite diagonal from the level panel beside it, so the pair
+     reads as two machined parts rather than as two copies of one card. */
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--chamfer-lg)) 0,
+    100% var(--chamfer-lg),
+    100% 100%,
+    0 100%
+  );
 }
 
 .streak-main {
@@ -288,23 +401,27 @@ kbd {
 
 .streak-number {
   font-family: var(--font-display);
-  font-size: 64px;
-  line-height: 1;
+  font-size: var(--numeral-xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 0.9;
   font-weight: 700;
   color: var(--neon-amber);
-  text-shadow: 0 0 24px rgba(255, 182, 46, 0.5);
+  text-shadow: 0 0 28px rgb(var(--neon-amber-rgb) / 0.55);
 }
 
 .streak-label {
   font-family: var(--font-display);
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: var(--track-label);
   color: var(--text-normal);
 }
 
+/* State is carried by the left rule and a wash, never by a full-panel colour.
+   A panel that turns red is a scolding; a rule that turns amber is a reading. */
 .streak-warning {
   padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-md);
+  border-radius: 0;
   border-left: 3px solid var(--line-strong);
   font-size: 13px;
   overflow: hidden;
@@ -312,13 +429,13 @@ kbd {
 
 .streak-warning.decayed {
   border-left-color: var(--bad);
-  background: rgba(255, 77, 94, 0.09);
+  background: rgb(var(--bad-rgb) / 0.09);
   color: var(--text-bright);
 }
 
 .streak-warning.imminent {
   border-left-color: var(--warn);
-  background: rgba(255, 182, 46, 0.09);
+  background: rgb(var(--neon-amber-rgb) / 0.09);
   color: var(--text-bright);
 }
 
@@ -340,44 +457,85 @@ kbd {
   gap: var(--sp-4);
 }
 
+/* A cut hexagonal token rather than a circle. A circle is the one shape that
+   cannot be machined-looking; every arcade rank insignia is a polygon. */
 .level-badge {
-  width: 54px;
-  height: 54px;
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-md) 0,
+    calc(100% - var(--chamfer-md)) 0,
+    100% var(--chamfer-md),
+    100% calc(100% - var(--chamfer-md)),
+    calc(100% - var(--chamfer-md)) 100%,
+    var(--chamfer-md) 100%,
+    0 calc(100% - var(--chamfer-md)),
+    0 var(--chamfer-md)
+  );
+  background: var(--bg-well);
   border: 2px solid var(--neon-violet);
   color: var(--neon-violet);
   font-family: var(--font-display);
-  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  font-size: 26px;
   font-weight: 700;
-  box-shadow: 0 0 18px rgba(168, 107, 255, 0.35);
+  box-shadow: inset 0 0 18px rgb(var(--neon-violet-rgb) / 0.28);
 }
 
 .level-label {
   font-family: var(--font-display);
+  font-weight: 600;
   font-size: 18px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text-bright);
 }
 
+/* Square-ended, segmented, like the meters on the results plate — the same
+   gauge language in both places rather than two unrelated bar styles. */
 .xp-bar {
-  height: 10px;
-  border-radius: 999px;
-  background: var(--bg-inset);
+  height: 12px;
+  border-radius: 0;
+  background: var(--bg-well);
   border: 1px solid var(--line-subtle);
   overflow: hidden;
 }
 
 .xp-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--neon-violet), var(--neon-cyan));
-  box-shadow: 0 0 14px rgba(34, 231, 255, 0.5);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgb(var(--void-rgb) / 0) 0 6px,
+      rgb(var(--void-rgb) / 0.5) 6px 8px
+    ),
+    linear-gradient(90deg, var(--neon-violet), var(--neon-cyan));
+  box-shadow: 0 0 14px rgb(var(--neon-cyan-rgb) / 0.5);
 }
 
+/*
+ * The card row.
+ *
+ * `auto-fit` with equal minimums produced exactly the failure mode the game-feel
+ * rules name: three identical cards in an even grid. The daily is the one thing
+ * the whole daily loop exists for, so it is explicitly wider and the quests
+ * share the remainder. Same content, entirely different read.
+ */
 .home-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--sp-5);
+  grid-template-columns: 1.6fr 1fr 1fr;
+  gap: var(--sp-4);
+  align-items: stretch;
+}
+
+@media (max-width: 1100px) {
+  .home-cards {
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
 }
 
 .daily-card,
@@ -387,9 +545,44 @@ kbd {
   gap: var(--sp-3);
 }
 
+/*
+ * The daily card, as the hero plate.
+ *
+ * A brighter face, a heavier accent rule along the top edge, and a larger cut.
+ * The top rule is what makes it read as the labelled slot on a cabinet rather
+ * than as a card that happens to be bigger.
+ */
+.daily-card {
+  background: linear-gradient(180deg, var(--bg-panel-raised), var(--bg-deep));
+  border-top: 2px solid var(--accent-primary);
+  clip-path: polygon(
+    var(--chamfer-lg) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-lg)),
+    calc(100% - var(--chamfer-lg)) 100%,
+    0 100%,
+    0 var(--chamfer-lg)
+  );
+}
+
+.daily-card h2 {
+  font-size: 22px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.quest-card h2 {
+  font-size: 14px;
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
 .card-urgent {
-  border-color: var(--neon-amber);
-  box-shadow: 0 0 24px rgba(255, 182, 46, 0.16);
+  border-top-color: var(--neon-amber);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--neon-amber-rgb) / 0.2),
+    0 0 30px rgb(var(--neon-amber-rgb) / 0.14);
 }
 
 .card-header {
@@ -399,14 +592,24 @@ kbd {
   gap: var(--sp-3);
 }
 
+/* A cut strip, not a pill. */
 .card-tag {
+  font-family: var(--font-display);
   font-size: 10px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
-  padding: 2px 8px;
-  border-radius: 999px;
+  letter-spacing: 0.14em;
+  padding: 3px var(--sp-3);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
   border: 1px solid var(--line-strong);
   color: var(--text-dim);
+  white-space: nowrap;
 }
 
 .tag-urgent {
@@ -419,10 +622,18 @@ kbd {
   color: var(--ok);
 }
 
+/* The drill's name is the payload of the card, so it is set as a title rather
+   than as a line of body copy. */
 .card-title {
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: var(--track-tight);
   color: var(--text-bright);
+}
+
+.daily-card .card-title {
+  font-size: 26px;
 }
 
 .daily-card button,
@@ -434,40 +645,118 @@ kbd {
 /* Drill                                                                      */
 /* -------------------------------------------------------------------------- */
 
+/*
+ * The drill screen.
+ *
+ * Tighter padding and gaps than the other screens on purpose: this is the one
+ * place where vertical pixels are gameplay. Every 8px given to whitespace here
+ * is 8px of look-ahead the player does not get.
+ */
 .scale-runner {
   overflow: hidden;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.drill-header h1 {
+  font-size: 24px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .drill-stage {
   flex: 1;
   display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: var(--sp-5);
+  grid-template-columns: 200px 1fr;
+  gap: var(--sp-4);
   min-height: 0;
 }
 
+/*
+ * The HUD column: fixed cabinet furniture.
+ *
+ * A recessed strip down the left side of the playfield with its own inset face,
+ * so it reads as part of the machine surrounding the well rather than as a
+ * sidebar of widgets sitting next to a canvas.
+ */
 .drill-hud {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-5);
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) 0;
+  border-right: 1px solid var(--line-subtle);
+  min-width: 0;
 }
 
 .lane-column {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  /* No gap between the well and the diagram: they are spatially locked, and a
+     gap between them is a gap in the pitch mapping the player has to bridge. */
+  gap: 0;
   min-height: 0;
 }
 
+/* Everything below the keyboard is annotation and gets its spacing back. */
+.lane-column > .evenness-ribbon {
+  margin-top: var(--sp-3);
+}
+
+/*
+ * The playfield well.
+ *
+ * A hard-edged vertical shaft cut into the cabinet face — the single most
+ * important piece of geometry in the app. Deliberately squared off rather than
+ * rounded, deliberately blacker than every surface around it, and deliberately
+ * inset-shadowed at the top so the notes read as descending *out of* something
+ * rather than as appearing at a boundary.
+ *
+ * `--chamfer-sm` rather than `md`: the well is machined tighter than the panels
+ * around it, which is what makes it read as the precision part.
+ */
 .lane-frame {
   position: relative;
   flex: 1;
-  min-height: 240px;
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
-  background: linear-gradient(180deg, var(--bg-inset), var(--bg-deep));
+  min-height: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    calc(100% - var(--chamfer-sm)) 0,
+    100% var(--chamfer-sm),
+    100% 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+  background:
+    linear-gradient(180deg, rgb(var(--neon-cyan-rgb) / 0.05), transparent 22%),
+    linear-gradient(180deg, var(--bg-well), var(--bg-inset));
+  box-shadow:
+    inset 0 18px 34px rgb(var(--void-rgb) / 0.95),
+    inset 0 0 0 1px rgb(var(--neon-cyan-rgb) / 0.07);
   overflow: hidden;
 }
+
+/*
+ * On screen shake, and why there is none here.
+ *
+ * The feel rules allow shake, scaled by combo tier, as a transform on a wrapper
+ * — and are explicit that it must never be applied to an element containing the
+ * hit line, because the player is *aiming* at that line and moving the target is
+ * an unfair drill dressed up as juice.
+ *
+ * On this screen every candidate wrapper contains the lane: the frame is the
+ * lane, and `.lane-column` locks the lane to the keyboard diagram beneath it, so
+ * shaking either moves the judgement line or breaks the pitch mapping that makes
+ * the diagram readable. A wrapper that satisfies the rule would have to exclude
+ * both, which leaves nothing worth shaking.
+ *
+ * So the escalation is carried by things that do not move the target: the well's
+ * bloom, the note glow, the background grid and the overdrive fringe on the
+ * counter — all keyed off the same `--combo-intensity` / `--combo-overdrive`
+ * curve. Recorded here rather than left as an absence, so the next person does
+ * not add a shake to `.lane-frame` and quietly make the drill unfair.
+ */
 
 .note-lane {
   width: 100%;
@@ -475,22 +764,37 @@ kbd {
   display: block;
 }
 
+/*
+ * Overlays inside the well.
+ *
+ * No `backdrop-filter: blur()` here any more. It was on the count-off path, and
+ * a blur over a full-size canvas is a per-frame GPU cost on the one surface that
+ * cannot afford one; an opaque scrim reads the same and costs nothing.
+ */
 .lane-overlay {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgba(5, 6, 15, 0.78);
-  backdrop-filter: blur(2px);
+  padding: var(--sp-5);
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 45%, rgb(var(--void-rgb) / 0.6), transparent 70%),
+    rgb(var(--void-rgb) / 0.9);
 }
 
 .start-prompt {
   text-align: center;
-  max-width: 460px;
+  max-width: 520px;
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
   align-items: center;
+}
+
+.start-prompt h2 {
+  font-size: var(--numeral-md);
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
 }
 
 .count-off {
@@ -501,91 +805,256 @@ kbd {
   pointer-events: none;
 }
 
+/*
+ * The count-off digit.
+ *
+ * Hollow rather than solid: an outlined numeral at 160px reads as arcade
+ * furniture printed on the glass, where a filled one at the same size simply
+ * blocks the lane the player is about to have to read. The bloom sits behind
+ * the outline so it still dominates the screen.
+ */
 .count-off-digit {
-  font-family: var(--font-display);
-  font-size: 140px;
-  font-weight: 700;
-  color: var(--neon-cyan);
-  text-shadow: 0 0 40px rgba(34, 231, 255, 0.65);
+  font-size: 160px;
+  color: transparent;
+  -webkit-text-stroke: 3px var(--judge-line);
+  text-shadow: 0 0 50px rgb(var(--neon-cyan-rgb) / 0.55);
 }
 
 .count-off-label {
   position: absolute;
-  bottom: 22%;
-  text-transform: uppercase;
-  letter-spacing: 0.24em;
+  bottom: 24%;
+  font-size: 12px;
+  letter-spacing: 0.34em;
+  color: var(--judge-line);
+}
+
+/* --------------------------------------------------------------------------
+   Judgement
+
+   Punched in over the lane, never faded. The word is short, all-caps and set at
+   display weight, because it has to be readable in peripheral vision by someone
+   whose eyes are locked on the judgement line.
+
+   Positioned *above* the line rather than on it: text over the line would sit
+   exactly where the next note is arriving, and hiding the target behind a
+   compliment is the worst possible trade.
+   -------------------------------------------------------------------------- */
+
+.judgement {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 15%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.judgement-word {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: var(--numeral-md);
+  letter-spacing: 0.16em;
+  line-height: 1;
+  color: var(--judge-line);
+  text-shadow: 0 0 22px currentColor;
+  opacity: 0;
+}
+
+/*
+ * The punch, then the hold, then out.
+ *
+ * Two animations on one element: `punch-in` over `--judge-pop-ms` (120 ms, the
+ * documented ceiling — past that it stops being an impact and starts being a
+ * transition), then a delayed fade so the word clears before the next note needs
+ * the space. The class is removed and re-added in JS to restart it, which is
+ * what makes two consecutive PERFECTs punch twice instead of sitting still.
+ */
+.judgement-live {
+  animation:
+    punch-in var(--judge-pop-ms) cubic-bezier(0.2, 1.4, 0.4, 1) forwards,
+    judgement-out 140ms ease-in var(--judge-hold-ms) forwards;
+}
+
+@keyframes judgement-out {
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+.judge-perfect {
+  color: var(--judge-perfect);
+}
+
+.judge-great {
+  color: var(--judge-great);
+}
+
+.judge-good {
+  color: var(--judge-good);
+}
+
+/* A late note is amber, not red. It is a timing fact to correct, not an error
+   to be scolded for — the same reason the word itself reads LATE, not MISS. */
+.judge-miss {
+  color: var(--judge-good);
+}
+
+.judgement-delta {
+  font-size: 12px;
+  letter-spacing: 0.1em;
   color: var(--text-dim);
 }
 
-/* Combo counter */
+.delta-early {
+  color: var(--neon-magenta);
+}
+
+.delta-late {
+  color: var(--neon-amber);
+}
+
+/* --------------------------------------------------------------------------
+   Combo counter
+
+   The largest number on the screen, and permanently on it. It does not appear
+   on a hit and fade — it sits in the same place at the same size for the whole
+   attempt and only its value changes. That is what makes it an instrument
+   rather than a notification.
+   -------------------------------------------------------------------------- */
 
 .hud-combo {
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.combo-caption {
+  color: var(--text-faint);
+}
+
+/*
+ * The digits sit in a fixed-height slot.
+ *
+ * Reserved rather than fitted: the number goes from one digit to three over an
+ * attempt, and a slot that grows with it would shove the whole HUD column
+ * downward mid-run. Fixed height plus tabular figures means the counter is
+ * completely still except for the digits themselves.
+ */
+.combo-readout {
+  height: var(--numeral-lg);
+  display: flex;
+  align-items: center;
 }
 
 .combo-value {
-  font-family: var(--font-display);
-  font-size: 62px;
-  font-weight: 700;
-  line-height: 1;
+  font-size: var(--numeral-lg);
   color: var(--text-bright);
+  /* Slight optical overhang, so the digits align with the label's left edge
+     rather than with their own sidebearing. */
+  margin-left: -0.04em;
 }
 
-.combo-value.tier-1 {
+.combo-readout.tier-1 .combo-value {
   color: var(--neon-lime);
-  text-shadow: 0 0 16px rgba(156, 255, 46, 0.5);
+  text-shadow: 0 0 16px rgb(var(--neon-lime-rgb) / 0.5);
 }
 
-.combo-value.tier-2 {
+.combo-readout.tier-2 .combo-value {
   color: var(--neon-cyan);
-  text-shadow: 0 0 20px rgba(34, 231, 255, 0.6);
+  text-shadow: 0 0 20px rgb(var(--neon-cyan-rgb) / 0.6);
 }
 
-.combo-value.tier-3 {
+.combo-readout.tier-3 .combo-value {
   color: var(--neon-magenta);
-  text-shadow: 0 0 24px rgba(255, 46, 166, 0.65);
+  text-shadow: 0 0 24px rgb(var(--neon-magenta-rgb) / 0.65);
 }
 
-.combo-value.tier-4 {
+/*
+ * Top tier, plus overdrive.
+ *
+ * `--overdrive` is set inline from `overdriveIntensity(combo)`, which is 0 until
+ * combo 100 and reaches 1 at 250. Past the top tier there is no fifth stem to
+ * add, so the escalation has to be visual: the counter gains a chromatic split
+ * that widens with the run. A 200-combo therefore looks different from a
+ * 100-combo even though the mix is identical.
+ */
+.combo-readout.tier-4 .combo-value {
   color: var(--neon-amber);
-  text-shadow: 0 0 30px rgba(255, 182, 46, 0.75);
+  text-shadow:
+    calc(-3px * var(--overdrive, 0)) 0 0 rgb(var(--neon-magenta-rgb) / 0.9),
+    calc(3px * var(--overdrive, 0)) 0 0 rgb(var(--neon-cyan-rgb) / 0.9),
+    0 0 calc(30px + 24px * var(--overdrive, 0)) rgb(var(--neon-amber-rgb) / 0.8);
 }
 
-.combo-label {
-  text-transform: uppercase;
-  letter-spacing: 0.16em;
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-.combo-next {
-  margin-top: var(--sp-2);
+.combo-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   font-size: 11px;
   color: var(--text-faint);
 }
 
+.combo-best strong {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   Stem indicator
+
+   A row of cabinet LEDs. Each slot is either dark or lit, because the fact is
+   binary — a chip with a subtle border change is not a state indicator, it is a
+   thing you have to squint at.
+   -------------------------------------------------------------------------- */
+
 .stem-indicator {
   display: flex;
-  gap: var(--sp-2);
-  justify-content: center;
+  gap: 3px;
 }
 
 .stem-pip {
   flex: 1;
   text-align: center;
+  font-family: var(--font-display);
   font-size: 9px;
-  letter-spacing: 0.08em;
-  padding: 3px 0;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  padding: 4px 0;
+  background: var(--bg-inset);
   border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-sm);
+  border-top-width: 2px;
+  border-top-color: var(--text-faint);
   color: var(--text-faint);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
 }
 
 .stem-on {
   border-color: var(--accent-primary);
+  border-top-color: var(--accent-primary);
   color: var(--accent-primary);
-  box-shadow: 0 0 10px rgba(34, 231, 255, 0.3);
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-inset));
+  box-shadow: inset 0 3px 10px rgb(var(--neon-cyan-rgb) / 0.28);
 }
+
+/* --------------------------------------------------------------------------
+   Live counters
+
+   Ranked by size, not laid out evenly. Accuracy is the number the player checks
+   mid-run; the note count is a position indicator; perfect count is a tally. An
+   even row of three identically-sized figures would be three numbers to read
+   instead of one to glance at.
+   -------------------------------------------------------------------------- */
 
 .live-stats {
   display: flex;
@@ -603,43 +1072,78 @@ kbd {
 }
 
 .stat-value {
-  font-size: 20px;
+  font-size: var(--numeral-sm);
   color: var(--text-bright);
 }
 
+/* The denominator recedes: "12/34" is one reading, not two numbers. */
+.stat-of {
+  color: var(--text-faint);
+  font-size: 14px;
+  font-weight: 500;
+}
+
 .stat-label {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
   color: var(--text-dim);
 }
 
-/* Evenness ribbon */
+/* --------------------------------------------------------------------------
+   Evenness ribbon
+
+   The thing the player is actually training, so it earns real design rather
+   than a bordered box. Evenness of touch is the central technical goal of the
+   scale material, and the whole value of this strip is that a spike at a
+   thumb-under crossing is visible the instant it happens.
+
+   The mean line is the reference; a perfectly even run is a flat row of dots
+   sitting on it. Everything here is positioned, nothing is animated per frame.
+   -------------------------------------------------------------------------- */
 
 .evenness-ribbon {
   position: relative;
-  height: 54px;
+  height: 56px;
   border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgb(var(--neon-cyan-rgb) / 0.05) 0 1px,
+      transparent 1px 24px
+    ),
+    var(--bg-well);
   overflow: hidden;
 }
 
+/* Dashed, so it reads as a reference line rather than as data. */
 .ribbon-mean {
   position: absolute;
   left: 0;
   right: 0;
   height: 1px;
-  background: var(--line-strong);
+  background: repeating-linear-gradient(
+    90deg,
+    var(--line-strong) 0 5px,
+    transparent 5px 10px
+  );
 }
 
+/* Square pips, matching the note blocks in the well above. Round dots would be
+   the only circular thing on the drill screen. */
 .ribbon-dot {
   position: absolute;
-  width: 6px;
-  height: 6px;
-  margin-left: -3px;
-  margin-bottom: -3px;
-  border-radius: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  margin-bottom: -2.5px;
+  border-radius: 0;
 }
 
 .dot-even {
@@ -657,9 +1161,10 @@ kbd {
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-family: var(--font-display);
+  font-size: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.16em;
+  letter-spacing: var(--track-label);
   color: var(--text-faint);
 }
 
@@ -671,16 +1176,40 @@ kbd {
   flex-wrap: wrap;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Keyboard diagram                                                           */
-/* -------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------
+   Keyboard diagram
+
+   This block previously hardcoded nine opaque hex values, in direct violation of
+   this file's own header rule. That is not a cosmetic slip. Unlockable visual
+   themes are a shipped feature, and the diagram is the app's entire substitute
+   for staff notation — a hardcoded key colour means the second-most-looked-at
+   surface in the game silently refuses to reskin, and the unlock looks broken.
+
+   Every value now resolves through `--key-*` in `theme.css`, and the four
+   states (rest / in-scale / target / held) are derived from those with
+   `color-mix()` rather than being nine independent literals, so a theme that
+   changes the ivory changes all four consistently instead of three of them.
+
+   Spatially locked to the lane above it: same width, same key positions, sitting
+   flush against the well with no gap, so the mapping from a falling block to a
+   physical key is read rather than worked out.
+   -------------------------------------------------------------------------- */
 
 .keyboard {
   position: relative;
   width: 100%;
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
-  border: 1px solid var(--line-subtle);
+  border-radius: 0;
+  background: var(--bg-well);
+  border: 1px solid var(--line-strong);
+  border-top: none;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    var(--chamfer-sm) 100%,
+    0 calc(100% - var(--chamfer-sm))
+  );
   overflow: hidden;
   user-select: none;
   flex-shrink: 0;
@@ -689,6 +1218,9 @@ kbd {
 .key {
   position: absolute;
   top: 0;
+  /* Only compositor-safe properties transition. 60 ms is deliberately at the
+     edge of perceptible: a key that lights up slowly feels like input lag even
+     when the audio was instant. */
   transition:
     background-color 60ms linear,
     box-shadow 60ms linear;
@@ -696,56 +1228,94 @@ kbd {
 
 .key-white {
   height: 100%;
-  background: linear-gradient(180deg, #e8edf7, #c2cadb);
-  border: 1px solid var(--bg-deep);
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: linear-gradient(180deg, var(--key-white-top), var(--key-white-bottom));
+  border: 1px solid var(--key-edge);
+  border-radius: 0 0 2px 2px;
   z-index: 1;
 }
 
 .key-black {
   height: 62%;
-  background: linear-gradient(180deg, #23283c, #0d1020);
-  border: 1px solid #000;
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: linear-gradient(180deg, var(--key-black-top), var(--key-black-bottom));
+  border: 1px solid var(--key-edge);
+  border-radius: 0 0 2px 2px;
   z-index: 2;
+  /* A real black key stands proud of the whites. One shadow sells that, and it
+     is static, so it never lands on a per-frame path. */
+  box-shadow: 0 2px 4px rgb(var(--void-rgb) / 0.7);
 }
 
+/* In-scale: orientation, not instruction. Faint enough that a target key
+   remains unmistakably brighter. */
 .key-in-scale.key-white {
-  background: linear-gradient(180deg, #e8edf7, #a8c8dd);
+  background: linear-gradient(180deg, var(--key-white-top), var(--key-scale-white));
 }
 
 .key-in-scale.key-black {
-  background: linear-gradient(180deg, #2b3852, #101a2c);
+  background: linear-gradient(
+    180deg,
+    var(--key-scale-black),
+    color-mix(in srgb, var(--key-scale-black) 55%, var(--key-black-bottom))
+  );
 }
 
+/* The note being asked for. Keyed to `--key-target`, which is `--judge-line`,
+   so the lane and the diagram agree on what "play this" looks like. */
 .key-target.key-white {
-  background: linear-gradient(180deg, #d8fbff, #7fe6ff);
-  box-shadow: inset 0 0 12px rgba(34, 231, 255, 0.75);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-target) 25%, var(--key-white-top)),
+    var(--key-target)
+  );
+  box-shadow: inset 0 0 12px rgb(var(--neon-cyan-rgb) / 0.75);
 }
 
 .key-target.key-black {
-  background: linear-gradient(180deg, #1d6b7d, #0b3a46);
-  box-shadow: inset 0 0 12px rgba(34, 231, 255, 0.65);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-target) 55%, var(--key-black-bottom)),
+    color-mix(in srgb, var(--key-target) 28%, var(--key-black-bottom))
+  );
+  box-shadow: inset 0 0 12px rgb(var(--neon-cyan-rgb) / 0.65);
 }
 
+/* A key under the player's hand right now. A distinct hue from the target so a
+   held-but-not-asked-for note is legible as its own state at a glance. */
 .key-held.key-white {
-  background: linear-gradient(180deg, #b6ffe0, #4bffb0);
-  box-shadow: inset 0 0 16px rgba(75, 255, 176, 0.85);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-held) 40%, var(--key-white-top)),
+    var(--key-held)
+  );
+  box-shadow: inset 0 0 16px color-mix(in srgb, var(--key-held) 85%, transparent);
 }
 
 .key-held.key-black {
-  background: linear-gradient(180deg, #1c8f63, #0a4a33);
-  box-shadow: inset 0 0 14px rgba(75, 255, 176, 0.7);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-held) 55%, var(--key-black-bottom)),
+    color-mix(in srgb, var(--key-held) 30%, var(--key-black-bottom))
+  );
+  box-shadow: inset 0 0 14px color-mix(in srgb, var(--key-held) 70%, transparent);
 }
 
+/*
+ * Letter names on the white keys.
+ *
+ * Mono rather than body font, because these are the app's replacement for
+ * notation and they have to read as data. `Bb`, never `H` — the spelling itself
+ * is decided upstream in `core/theory`, which carries the key context.
+ */
 .key-label {
   position: absolute;
   bottom: 4px;
   left: 0;
   right: 0;
   text-align: center;
+  font-family: var(--font-mono);
   font-size: 9px;
-  color: #4a5372;
+  font-weight: 600;
+  color: var(--key-label);
   pointer-events: none;
 }
 
@@ -753,6 +1323,18 @@ kbd {
 /* Results card                                                               */
 /* -------------------------------------------------------------------------- */
 
+/*
+ * The results plate.
+ *
+ * Explicitly *not* a translucent HUD window floating in space — that is the
+ * named failure mode, and it is what makes a game read as a themed web app. This
+ * is a diegetic arcade plate: opaque, heavy, cut across two corners, with a
+ * bright rule down its left edge like a printed cabinet bezel.
+ *
+ * No `backdrop-filter` on the backdrop either. The plate is opaque, so a blur
+ * behind it buys nothing except a full-screen GPU pass at the exact moment the
+ * player might be about to hit Run it again.
+ */
 .results-backdrop {
   position: fixed;
   inset: 0;
@@ -760,94 +1342,187 @@ kbd {
   display: grid;
   place-items: center;
   padding: var(--sp-5);
-  background: rgba(5, 6, 15, 0.82);
-  backdrop-filter: blur(4px);
+  background:
+    radial-gradient(ellipse 70% 60% at 50% 40%, rgb(var(--void-rgb) / 0.7), transparent 75%),
+    rgb(var(--void-rgb) / 0.92);
   overflow-y: auto;
 }
 
 .results-card {
-  width: min(860px, 94vw);
+  width: min(900px, 94vw);
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-6);
+  /* A larger cut than an ordinary panel: this is the biggest plate in the app
+     and the chamfer has to scale with it or it looks like a rounding error. */
+  clip-path: polygon(
+    var(--chamfer-lg) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-lg)),
+    calc(100% - var(--chamfer-lg)) 100%,
+    0 100%,
+    0 var(--chamfer-lg)
+  );
+  border-left: 3px solid var(--accent-primary);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--neon-cyan-rgb) / 0.12),
+    0 24px 80px rgb(var(--void-rgb) / 0.9);
 }
 
+/*
+ * The header: one enormous glyph, then everything else.
+ *
+ * Grid rather than flex, with a fixed first column, so the composite score and
+ * the PB badge sit on a stable left edge regardless of whether the grade is a
+ * wide S or a narrow I-shaped letter.
+ */
 .results-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: 168px 1fr;
   align-items: center;
   gap: var(--sp-6);
+  padding-bottom: var(--sp-4);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
+/*
+ * The grade glyph.
+ *
+ * A single huge letter, per the arcade rule — 140px, which is the token
+ * `--numeral-hero` and the size the aesthetic decision names explicitly. It sits
+ * in its own recessed slot so it reads as stamped into the plate rather than
+ * printed on top of it.
+ */
 .results-grade {
   font-family: var(--font-display);
-  font-size: 92px;
+  font-size: var(--numeral-hero);
   font-weight: 700;
-  line-height: 1;
-  width: 130px;
+  font-variant-numeric: tabular-nums;
+  line-height: 0.86;
   text-align: center;
+  padding: var(--sp-3) 0;
+  background: var(--bg-well);
+  border: 1px solid var(--line-subtle);
+  clip-path: polygon(
+    var(--chamfer-md) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-md)),
+    calc(100% - var(--chamfer-md)) 100%,
+    0 100%,
+    0 var(--chamfer-md)
+  );
+  box-shadow: inset 0 6px 20px rgb(var(--void-rgb) / 0.9);
 }
 
 .grade-S {
-  color: var(--neon-amber);
-  text-shadow: 0 0 34px rgba(255, 182, 46, 0.7);
+  color: var(--tier-gold);
+  text-shadow: 0 0 40px rgb(var(--tier-gold-rgb) / 0.8);
 }
 
 .grade-A {
   color: var(--neon-cyan);
-  text-shadow: 0 0 28px rgba(34, 231, 255, 0.6);
+  text-shadow: 0 0 32px rgb(var(--neon-cyan-rgb) / 0.65);
 }
 
 .grade-B {
   color: var(--neon-lime);
+  text-shadow: 0 0 24px rgb(var(--neon-lime-rgb) / 0.45);
 }
 
 .grade-C {
   color: var(--text-normal);
 }
 
+/* A D is dim, never red. The card diagnoses; it does not scold. */
 .grade-D {
   color: var(--text-dim);
 }
 
+.results-headline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  align-items: flex-start;
+}
+
 .results-composite {
-  font-size: 40px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-xl);
+  line-height: 1;
   color: var(--text-bright);
 }
 
+/* A stamped strip, not a pill. Pills are web chrome; the plate is hardware. */
 .pb-badge {
   margin-top: var(--sp-2);
   display: inline-block;
-  padding: 3px 10px;
-  border-radius: 999px;
+  padding: 4px var(--sp-4);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
   background: var(--neon-magenta);
   color: var(--bg-void);
+  font-family: var(--font-display);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.18em;
 }
 
+/* The most actionable line on the card, so it gets the accent rule and the
+   brightest body text. Cut on one corner: it is a plate, like everything else. */
 .coaching {
   margin: 0;
   padding: var(--sp-3) var(--sp-4);
   border-left: 3px solid var(--accent-primary);
   background: var(--bg-inset);
-  border-radius: var(--radius-md);
+  border-radius: 0;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
   color: var(--text-bright);
   font-size: 15px;
 }
 
+/*
+ * The breakdown.
+ *
+ * Deliberately *not* four equal cells in an even grid — that is the named tell.
+ * Timing and evenness are the two sections that explain the grade, so they get
+ * the wide columns; accuracy and the best run are tallies and get the narrow
+ * ones. The asymmetry is the information design.
+ */
 .results-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: 1.5fr 1.2fr 1fr 0.7fr;
   gap: var(--sp-5);
 }
 
 .results-section h3 {
-  font-size: 12px;
+  font-family: var(--font-display);
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: var(--track-label);
   color: var(--text-dim);
   margin-bottom: var(--sp-3);
+  padding-bottom: var(--sp-1);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+@media (max-width: 1000px) {
+  .results-grid {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  }
 }
 
 .results-note {
@@ -869,16 +1544,21 @@ kbd {
   font-size: 11px;
 }
 
+/* Square-ended bars. A rounded bar cap misreports the value at the low end —
+   at two notes out of thirty the cap is most of the bar — and rounded tracks are
+   the uniform-radius tell besides. */
 .histogram-track {
-  height: 8px;
-  background: var(--bg-inset);
-  border-radius: 999px;
+  height: 9px;
+  background: var(--bg-well);
+  border: 1px solid var(--line-subtle);
+  border-radius: 0;
   overflow: hidden;
 }
 
 .histogram-bar {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 0;
+  box-shadow: 0 0 10px currentColor;
 }
 
 .bar-perfect {
@@ -901,18 +1581,32 @@ kbd {
   font-size: 10px;
 }
 
+/*
+ * A segmented meter.
+ *
+ * The repeating-gradient overlay chops the fill into ticks, which is what a
+ * cabinet gauge looks like and, more usefully, makes the value readable to about
+ * five points without reading the number. A smooth gradient bar is a progress
+ * indicator; a segmented one is an instrument.
+ */
 .meter {
   position: relative;
-  height: 22px;
-  background: var(--bg-inset);
+  height: 24px;
+  background: var(--bg-well);
   border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   overflow: hidden;
 }
 
 .meter-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--neon-violet), var(--neon-cyan));
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgb(var(--void-rgb) / 0) 0 6px,
+      rgb(var(--void-rgb) / 0.55) 6px 8px
+    ),
+    linear-gradient(90deg, var(--neon-violet), var(--neon-cyan));
 }
 
 .meter-value {
@@ -920,12 +1614,20 @@ kbd {
   right: var(--sp-2);
   top: 50%;
   transform: translateY(-50%);
-  font-size: 12px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
   color: var(--text-bright);
+  text-shadow: 0 0 6px rgb(var(--void-rgb) / 0.9);
 }
 
 .big-number {
-  font-size: 38px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-md);
+  line-height: 1;
   color: var(--text-bright);
 }
 
@@ -933,9 +1635,10 @@ kbd {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  padding: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
   background: var(--bg-inset);
-  border-radius: var(--radius-md);
+  border-radius: 0;
+  border-left: 2px solid var(--line-strong);
   font-size: 13px;
 }
 
@@ -950,9 +1653,10 @@ kbd {
 }
 
 .xp-breakdown h3 {
-  font-size: 12px;
+  font-family: var(--font-display);
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.14em;
+  letter-spacing: var(--track-label);
   color: var(--text-dim);
   margin-bottom: var(--sp-3);
 }
@@ -974,24 +1678,31 @@ kbd {
   margin-top: var(--sp-2);
   padding-top: var(--sp-2);
   border-top: 1px solid var(--line-subtle);
-  font-size: 18px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-sm);
   color: var(--neon-cyan);
 }
 
+/* The one moment on this card that gets to shout. Punched in, not faded. */
 .level-up {
   margin-top: var(--sp-3);
   text-align: center;
   font-family: var(--font-display);
-  font-size: 26px;
-  letter-spacing: 0.2em;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
   color: var(--neon-violet);
-  text-shadow: 0 0 22px rgba(168, 107, 255, 0.6);
+  text-shadow: 0 0 26px rgb(var(--neon-violet-rgb) / 0.7);
 }
 
 .results-actions {
   display: flex;
   gap: var(--sp-3);
   justify-content: flex-end;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-subtle);
 }
 
 .archive-note,
@@ -1009,11 +1720,37 @@ kbd {
   gap: var(--sp-4);
 }
 
+/*
+ * Screen titles.
+ *
+ * Uppercase and tracked, because on a cabinet the screen name is a printed
+ * header, not a sentence. Applied by selector rather than by adding a class to
+ * five screens: the component tests assert on accessible text and roles, and a
+ * restyle that has to touch the markup of every screen to change a heading is a
+ * restyle that will drift the moment a screen is added.
+ */
+.settings-header h1,
+.stats-header h1,
+.screen > header h1:not(.app-title) {
+  font-size: 24px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
 .settings-section {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  max-width: 720px;
+  max-width: 760px;
+}
+
+.settings-section h2 {
+  font-size: 13px;
+  letter-spacing: var(--track-label);
+  text-transform: uppercase;
+  color: var(--accent-primary);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .setting-row {
@@ -1034,12 +1771,20 @@ kbd {
 select,
 input[type='number'],
 input[type='text'] {
-  background: var(--bg-inset);
+  background: var(--bg-well);
   color: var(--text-bright);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   padding: var(--sp-2) var(--sp-3);
-  font-family: var(--font-body);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+select:focus-visible,
+input:focus-visible {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: inset 0 0 0 1px var(--accent-primary);
 }
 
 input[type='range'] {
@@ -1116,6 +1861,15 @@ input[type='checkbox'] {
    Sits above the results card. Always dismissable: click, any key, or a timer.
    --------------------------------------------------------------------------- */
 
+/*
+ * The personal-best takeover.
+ *
+ * The biggest moment in the loop, so it gets the full cabinet treatment: a
+ * magenta bloom, radiating speed lines, and a grade glyph at hero size. No
+ * `backdrop-filter` — the wash is already near-opaque and a full-screen blur at
+ * the exact moment sparks are animating is the one place it would actually cost
+ * frames.
+ */
 .pb-celebration {
   position: fixed;
   inset: 0;
@@ -1125,10 +1879,36 @@ input[type='checkbox'] {
   cursor: pointer;
   background: radial-gradient(
     ellipse 60% 50% at 50% 50%,
-    rgba(255, 46, 166, 0.22),
-    rgba(5, 6, 15, 0.9) 70%
+    rgb(var(--neon-magenta-rgb) / 0.26),
+    rgb(var(--void-rgb) / 0.94) 70%
   );
-  backdrop-filter: blur(3px);
+}
+
+/*
+ * Radiating speed lines behind the glyph.
+ *
+ * A single conic gradient, no elements, no per-frame work — the whole effect is
+ * one paint. It is what makes the takeover read as an arcade fanfare rather than
+ * as a modal with confetti.
+ */
+.pb-celebration::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgb(var(--neon-cyan-rgb) / 0.09) 0deg 3deg,
+    transparent 3deg 12deg
+  );
+  mask-image: radial-gradient(ellipse 60% 55% at 50% 50%, transparent 30%, black 85%);
+  animation: pb-rays 9s linear infinite;
+}
+
+@keyframes pb-rays {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .pb-celebration-sparks {
@@ -1139,11 +1919,12 @@ input[type='checkbox'] {
   pointer-events: none;
 }
 
+/* Square shards rather than round dots: debris off a struck plate. */
 .pb-spark {
   position: absolute;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 0;
   background: var(--neon-cyan);
   box-shadow: 0 0 16px var(--neon-cyan);
 }
@@ -1169,27 +1950,31 @@ input[type='checkbox'] {
 
 .pb-celebration-grade {
   font-family: var(--font-display);
-  font-size: 128px;
+  font-size: var(--numeral-hero);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   color: var(--accent-primary);
   text-shadow: var(--glow-lg);
 }
 
 .pb-celebration-score {
-  font-size: 34px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-md);
   color: var(--text-bright);
 }
 
 .pb-celebration-line {
   margin: var(--sp-2) 0 0;
-  max-width: 30ch;
+  max-width: 32ch;
   color: var(--text-normal);
 }
 
 .pb-celebration-hint {
   margin-top: var(--sp-4);
-  font-size: 12px;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  letter-spacing: var(--track-label);
   text-transform: uppercase;
 }

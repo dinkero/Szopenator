@@ -1,9 +1,16 @@
 /*
- * Cyberpunk base theme.
+ * Arcade-cabinet base theme.
  *
- * Deliberately kept to a flat set of CSS custom properties so the Frontend
- * Designer agent can re-skin the whole app by editing this block alone.
- * Component styles must consume these variables, never raw hex values.
+ * The committed aesthetic is 90% arcade cabinet, 10% cyberpunk: late-90s
+ * Japanese rhythm-arcade chrome, rendered in a cool near-black neon palette.
+ * Operationally that means arcade wins layout, typography and feedback — fixed
+ * HUD furniture, tabular numerals, huge grade glyphs, judgement punched in over
+ * the lane — while cyberpunk wins palette, material and ambience only.
+ *
+ * Deliberately kept to a flat set of CSS custom properties so the whole app
+ * re-skins by editing this block alone. Component styles must consume these
+ * variables, never raw hex values — including canvas drawing code, which reads
+ * them through `themeColour()`.
  */
 
 /*
@@ -75,12 +82,35 @@
   --bg-panel-raised: #181d38;
   --bg-inset: #070915;
 
+  /* The playfield floor. Blacker than every other surface on purpose: the lane
+     is a *well* cut into the cabinet, and the judgement line and the note blocks
+     have to be the brightest things on the screen by a wide margin. */
+  --bg-well: #02030a;
+
   /* Neon accents */
   --neon-cyan: #22e7ff;
   --neon-magenta: #ff2ea6;
   --neon-lime: #9cff2e;
   --neon-amber: #ffb62e;
   --neon-violet: #a86bff;
+
+  /*
+   * Channel triples for the same accents.
+   *
+   * `rgba()` literals were scattered through every component stylesheet — a
+   * glow written as `rgba(34, 231, 255, 0.3)` is a hardcoded colour wearing a
+   * disguise, and it silently survives a re-skin while everything around it
+   * changes. These let a translucent glow be written as
+   * `rgb(var(--neon-cyan-rgb) / 0.3)` and stay on the token.
+   */
+  --neon-cyan-rgb: 34 231 255;
+  --neon-magenta-rgb: 255 46 166;
+  --neon-lime-rgb: 156 255 46;
+  --neon-amber-rgb: 255 182 46;
+  --neon-violet-rgb: 168 107 255;
+  --bad-rgb: 255 77 94;
+  --void-rgb: 5 6 15;
+  --tier-gold-rgb: 255 210 74;
 
   /* Semantic */
   --accent-primary: var(--neon-cyan);
@@ -102,6 +132,41 @@
   --tier-silver: #cfd8e3;
   --tier-gold: #ffd24a;
 
+  /*
+   * The 88-key diagram.
+   *
+   * These exist because `components.css` hardcoded nine opaque hex values for
+   * the keys, in direct violation of its own header comment. That is not a
+   * cosmetic slip: unlockable visual themes are a shipped feature, so a
+   * hardcoded key colour means the diagram — the app's entire substitute for
+   * staff notation, and the thing the player looks at second-most — would not
+   * reskin and the unlock would look broken.
+   *
+   * Kept as an explicit set rather than derived with `color-mix()` from the
+   * neon accents, because ivory and ebony are *materials* rather than accents:
+   * a theme that recolours the neon should be able to leave the key faces
+   * alone, or change them independently.
+   */
+  --key-white-top: #dfe6f4;
+  --key-white-bottom: #b3bccf;
+  --key-black-top: #23283c;
+  --key-black-bottom: #0d1020;
+  --key-edge: #01020a;
+  --key-label: var(--text-faint);
+
+  /* In-scale tint: the notes this drill is built from, before anything is
+     asked for. Faint — it is orientation, not instruction. */
+  --key-scale-white: #a8c8dd;
+  --key-scale-black: #2b3852;
+
+  /* The next note owed. Keyed to the judgement line so the lane and the
+     diagram agree on what "you are being asked for this" looks like. */
+  --key-target: var(--judge-line);
+
+  /* A key under the player's hand right now. Distinct from the target so a
+     held-but-wrong note is instantly legible as a different state. */
+  --key-held: #4bffb0;
+
   /* Text */
   --text-bright: #f2f6ff;
   --text-normal: #c3cbe0;
@@ -122,6 +187,26 @@
   --font-display: 'Chakra Petch', 'Eurostile', 'Bahnschrift', system-ui, sans-serif;
   --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', ui-monospace, monospace;
+
+  /*
+   * Numeric display sizes.
+   *
+   * The arcade rule that most changes how the app reads: numbers are enormous,
+   * tabular and permanently on screen. A cabinet does not resize its combo
+   * counter to fit a layout; the layout is built around the counter. Sizes are
+   * tokens so combo, count-off, grade glyph and the results plate stay in one
+   * ratio instead of each picking a number.
+   */
+  --numeral-sm: 22px;
+  --numeral-md: 34px;
+  --numeral-lg: 56px;
+  --numeral-xl: 88px;
+  --numeral-hero: 140px;
+
+  /* Tracking. Arcade chrome is spaced out; the display face is squared enough
+     that tight tracking turns a label into a smear. */
+  --track-label: 0.18em;
+  --track-tight: 0.02em;
 
   /* Rhythm */
   --sp-1: 4px;
@@ -168,6 +253,27 @@
   --judge-miss: var(--grade-miss);
   --judge-pop-ms: 120ms;
 
+  /* How long the punched-in judgement holds before it leaves. Short: at
+     sixteenth notes a judgement that outlives the next note stacks into an
+     unreadable pile. */
+  --judge-hold-ms: 340ms;
+
+  /*
+   * Local overdrive, for elements that scale an effect by it themselves.
+   *
+   * `--combo-overdrive` is the document-level channel; this is the per-element
+   * copy the combo counter sets inline, so its chromatic split can widen
+   * independently of anything else reading the global value.
+   *
+   * Declared here with a zero default rather than left to the inline style
+   * alone. An undeclared custom property resolves to `initial` inside a
+   * `calc()`, which makes the whole declaration invalid at computed-value time
+   * — so the counter would silently lose its text-shadow entirely on the first
+   * frame before React attaches the inline style, and on any render path that
+   * did not set it. That failure is invisible in a screenshot.
+   */
+  --overdrive: 0;
+
   /* Battle. The boss bar drains toward `--boss-hp-drain`, which trails the
      filled colour so a hit reads as a visible chunk coming off rather than a
      number changing. */
@@ -192,6 +298,60 @@
   --workshop-nudge: var(--neon-amber);
 }
 
+/* --------------------------------------------------------------------------
+   Arcade plate geometry
+
+   The single move that most separates "shipped cabinet UI" from "themed web
+   app": panels are *cut* plates, not rounded cards. Four identical radii reads
+   as Bootstrap; one or two chamfered corners against sharp ones reads as
+   machined hardware.
+
+   Kept as utility classes rather than repeated `clip-path` declarations,
+   because the cut has to be consistent — a plate, a button and a results card
+   cutting at three different angles is worse than not cutting at all — and
+   because `clip-path` is the one property where a typo produces an invisible
+   element rather than a wrong-looking one.
+
+   Chromium-only renderer, so `clip-path: polygon()` needs no fallback.
+   -------------------------------------------------------------------------- */
+
+/* Two opposite corners cut. The workhorse: reads as a plate at any size. */
+.plate {
+  --plate-cut: var(--chamfer-md);
+  clip-path: polygon(
+    var(--plate-cut) 0,
+    100% 0,
+    100% calc(100% - var(--plate-cut)),
+    calc(100% - var(--plate-cut)) 100%,
+    0 100%,
+    0 var(--plate-cut)
+  );
+  border-radius: 0;
+}
+
+/* One corner cut, bottom-right. Asymmetric on purpose — an element with a
+   single cut corner has an orientation, and orientation is what makes a UI read
+   as designed rather than generated. */
+.plate-single {
+  --plate-cut: var(--chamfer-md);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--plate-cut)),
+    calc(100% - var(--plate-cut)) 100%,
+    0 100%
+  );
+  border-radius: 0;
+}
+
+.plate-lg {
+  --plate-cut: var(--chamfer-lg);
+}
+
+.plate-sm {
+  --plate-cut: var(--chamfer-sm);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -213,8 +373,24 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The animated background. One element, GPU-cheap: two drifting radial
-   gradients plus a scanline overlay. Intensity rises with the combo. */
+/*
+ * The reactive background.
+ *
+ * Secondary reference, deliberately: Rez / Lumines — a background that responds
+ * to *performance* rather than decorating the screen. `--combo-intensity` rises
+ * as stems layer in and clamps when the last one enters at combo 100;
+ * `--combo-overdrive` carries 100 → 250, so the screen keeps escalating after
+ * the mix has run out of layers to add.
+ *
+ * Three stacked layers, all compositor-cheap, none touching layout:
+ *   1. the horizon wash (this element's own background)
+ *   2. the perspective floor grid (::before) — the cabinet's vanishing point
+ *   3. CRT scanlines (::after)
+ *
+ * The grid drift is a `background-position` animation on a single fixed
+ * element. It repaints one full-viewport layer per frame at low cost and never
+ * competes with the lane's canvas for layout or style recalculation.
+ */
 .bg-grid {
   position: fixed;
   inset: 0;
@@ -223,28 +399,44 @@ body {
   background:
     radial-gradient(
       ellipse 70% 50% at 20% 0%,
-      rgba(34, 231, 255, calc(0.1 + 0.14 * var(--combo-intensity))),
+      rgb(var(--neon-cyan-rgb) / calc(0.1 + 0.14 * var(--combo-intensity))),
       transparent 60%
     ),
     radial-gradient(
       ellipse 60% 50% at 85% 100%,
-      rgba(255, 46, 166, calc(0.08 + 0.14 * var(--combo-intensity))),
+      rgb(var(--neon-magenta-rgb) / calc(0.08 + 0.14 * var(--combo-intensity))),
       transparent 60%
     ),
     var(--bg-void);
 }
 
+/*
+ * The floor grid, in perspective.
+ *
+ * Anchored to the bottom so the vanishing point sits below the content — this
+ * is a cabinet the player is standing at, not a plane they are floating over.
+ * The grid brightens toward the accent as the combo climbs, which is what makes
+ * a long clean run visible in peripheral vision without the player looking away
+ * from the judgement line.
+ */
 .bg-grid::before {
   content: '';
   position: absolute;
   inset: -50%;
   background-image:
-    linear-gradient(var(--line-subtle) 1px, transparent 1px),
-    linear-gradient(90deg, var(--line-subtle) 1px, transparent 1px);
+    linear-gradient(
+      rgb(var(--neon-cyan-rgb) / calc(0.05 + 0.13 * var(--combo-intensity))) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      90deg,
+      rgb(var(--neon-cyan-rgb) / calc(0.05 + 0.13 * var(--combo-intensity))) 1px,
+      transparent 1px
+    );
   background-size: 56px 56px;
   transform: perspective(420px) rotateX(62deg);
   transform-origin: 50% 100%;
-  opacity: calc(0.35 + 0.35 * var(--combo-intensity));
+  opacity: calc(0.4 + 0.4 * var(--combo-intensity));
   animation: grid-drift 14s linear infinite;
 }
 
@@ -261,18 +453,33 @@ body {
   }
 }
 
-/* Fine scanlines, barely visible — sells the CRT look without hurting text. */
+/*
+ * CRT scanlines, plus the overdrive bloom.
+ *
+ * The scanlines are barely visible by design — enough to give the surface a
+ * material, not enough to cost text legibility, which on a screen whose whole
+ * job is showing letter names would be a real cost rather than a stylistic one.
+ *
+ * The overdrive vignette rides on the same element instead of adding a fourth
+ * layer: past combo 100 the screen edges bloom magenta, so a 200-note run looks
+ * different from a 100-note run even though every stem is already playing.
+ */
 .bg-grid::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: repeating-linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0px,
-    rgba(0, 0, 0, 0) 2px,
-    rgba(0, 0, 0, 0.16) 3px
-  );
-  mix-blend-mode: multiply;
+  background:
+    radial-gradient(
+      ellipse 90% 70% at 50% 50%,
+      transparent 40%,
+      rgb(var(--neon-magenta-rgb) / calc(0.22 * var(--combo-overdrive))) 100%
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      rgb(0 0 0 / 0) 0px,
+      rgb(0 0 0 / 0) 2px,
+      rgb(0 0 0 / 0.16) 3px
+    );
 }
 
 h1,
@@ -281,31 +488,53 @@ h3,
 h4 {
   font-family: var(--font-display);
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: var(--track-tight);
   color: var(--text-bright);
   margin: 0;
 }
 
+/*
+ * A cabinet button: a cut plate with a hard edge, not a rounded pill.
+ *
+ * The chamfer is on the button itself rather than requiring every call site to
+ * add `.plate`, because the button is the single most repeated piece of chrome
+ * in the app and a screen where half the buttons are cut and half are rounded
+ * reads as unfinished.
+ *
+ * `clip-path` clips the outline as well as the fill, so the focus ring is drawn
+ * as a `box-shadow` inset instead — an accessibility requirement that survives
+ * the geometry rather than losing to it.
+ */
 button {
   font-family: var(--font-display);
-  font-size: 15px;
-  letter-spacing: 0.06em;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-bright);
-  background: var(--bg-panel-raised);
+  background: linear-gradient(180deg, var(--bg-panel-raised), var(--bg-panel));
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
+  border-radius: 0;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
   padding: var(--sp-3) var(--sp-5);
   cursor: pointer;
   transition:
     border-color 120ms ease,
     box-shadow 120ms ease,
+    color 120ms ease,
     transform 80ms ease;
 }
 
 button:hover:not(:disabled) {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 14px rgba(34, 231, 255, 0.3);
+  color: var(--accent-primary);
+  box-shadow: inset 0 0 0 1px rgb(var(--neon-cyan-rgb) / 0.35);
 }
 
 button:active:not(:disabled) {
@@ -318,22 +547,127 @@ button:disabled {
   opacity: 0.6;
 }
 
-button:focus-visible,
+/*
+ * Focus rings, drawn inside.
+ *
+ * `outline` is clipped away by `clip-path`, so a focused cut button would show
+ * no ring at all — a real regression for anyone navigating by keyboard, which on
+ * a piano app is not a hypothetical user. An inset shadow is inside the clip
+ * region and therefore survives.
+ */
+button:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 2px var(--accent-primary),
+    0 0 18px rgb(var(--neon-cyan-rgb) / 0.4);
+}
+
 [tabindex]:focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
+/*
+ * A panel is a plate.
+ *
+ * Two opposite corners cut, a hairline inner highlight along the top edge so it
+ * reads as a physical face catching light, and no radius anywhere. The inner
+ * highlight is what stops a flat dark rectangle from looking like an empty div.
+ */
 .panel {
-  background: var(--bg-panel);
+  position: relative;
+  background: linear-gradient(180deg, var(--bg-panel), var(--bg-deep));
   border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-md) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-md)),
+    calc(100% - var(--chamfer-md)) 100%,
+    0 100%,
+    0 var(--chamfer-md)
+  );
   padding: var(--sp-5);
+  box-shadow: inset 0 1px 0 rgb(var(--neon-cyan-rgb) / 0.08);
 }
 
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The numeral treatment.
+ *
+ * Arcade rule, and the one most worth stating as a class: a score is never set
+ * in body font. Tabular figures are not decoration — a combo counter whose
+ * digits change width makes the number jitter horizontally on every hit, which
+ * at sixteenth notes is visible motion in the exact place the player is not
+ * supposed to be looking.
+ */
+.numeral {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  line-height: 1;
+  letter-spacing: var(--track-tight);
+}
+
+/* HUD furniture labels: small, spaced, all-caps, permanently on screen. */
+.hud-label {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--track-label);
+  color: var(--text-dim);
+}
+
+/* --------------------------------------------------------------------------
+   Shared motion
+
+   Idle is not static: a frozen screen reads as a mockup. These are the two
+   ambient loops the app reuses, defined once so a breathing CTA on Home and a
+   live phase marker in a drill pulse at the same rate rather than at two
+   almost-identical rates, which is worse than either.
+
+   Both animate only compositor properties.
+   -------------------------------------------------------------------------- */
+
+/* A slow breath on the primary call to action. */
+@keyframes cta-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 rgb(var(--neon-cyan-rgb) / 0);
+  }
+  50% {
+    box-shadow: 0 0 26px rgb(var(--neon-cyan-rgb) / 0.45);
+  }
+}
+
+/*
+ * The arcade punch-in.
+ *
+ * The single most load-bearing animation in the app, and the reason judgement
+ * text must never fade: a cabinet SLAMS the word onto the screen slightly
+ * oversized and lets it settle. `--judge-pop-ms` is 120 ms, which is the
+ * documented ceiling — past roughly that the punch stops reading as an impact
+ * and starts reading as a transition.
+ */
+@keyframes punch-in {
+  0% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(0.94);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 /* Respect the OS reduced-motion setting: all celebrations are skippable and

@@ -27,7 +27,14 @@ import {
 } from '../../data/drills';
 import { Keyboard } from '../components/Keyboard';
 import { NoteLane } from '../components/NoteLane';
-import { ComboCounter, CountOff, EvennessRibbon, LiveStats, StemIndicator } from '../components/Hud';
+import {
+  ComboCounter,
+  CountOff,
+  EvennessRibbon,
+  Judgement,
+  LiveStats,
+  StemIndicator,
+} from '../components/Hud';
 import { ResultsCard } from '../components/ResultsCard';
 import { GhostControls } from '../components/GhostControls';
 import { PersonalBestCelebration } from '../components/PersonalBestCelebration';
@@ -159,6 +166,23 @@ export function ScaleRunner({
     for (const hit of session.recentHits) map.set(hit.noteIndex, hit.timing);
     return map;
   }, [session.recentHits]);
+
+  /*
+   * The judgement, taken from the newest resolved note.
+   *
+   * Read off `recentHits` rather than pushed through a separate channel, because
+   * that list is already the session's own record of what just resolved — a
+   * parallel "last judgement" state would be a second source of truth for the
+   * same fact, and the two would disagree the first time a note resolved during
+   * a render that React discarded.
+   *
+   * `noteIndex` is the sequence: it is dense and 0-based per timeline, so it
+   * changes on every resolved note even when two consecutive notes grade the
+   * same, which is exactly what makes the punch-in fire twice rather than sit
+   * still. It is not a wall clock and does not need to be — the only question
+   * being asked is "is this a different note from the last one".
+   */
+  const judgement = session.recentHits.at(-1) ?? null;
 
   const scaleNotes = useMemo(
     () => session.timeline.notes.map((n) => n.note),
@@ -357,7 +381,21 @@ export function ScaleRunner({
               toNote={range.to}
               active={isRunning}
               ghost={ghost.visible ? ghost.attempt : null}
+              combo={session.live.combo}
             />
+
+            {/* Punched in over the lane, above the judgement line rather than
+                on it — text sitting on the line would hide the next note
+                arriving, which is the worst possible place to put a compliment.
+                Only while playing: a judgement left standing over the results
+                overlay is stale information about a finished attempt. */}
+            {session.phase === 'playing' && judgement !== null && (
+              <Judgement
+                grade={judgement.timing}
+                deltaMs={judgement.deltaMs}
+                sequence={judgement.noteIndex}
+              />
+            )}
 
             <AnimatePresence>
               {session.phase === 'countOff' && (
