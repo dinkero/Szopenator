@@ -15,10 +15,17 @@
  * Kept as a test rather than a review note because a fail screen is exactly the
  * thing that arrives later, in a hurry, from someone reaching for the obvious
  * word.
+ *
+ * The Wave-0 fences are kept verbatim and extended, never weakened: the screen
+ * has grown from a stub into a whole fight, which is precisely when a guard
+ * written against a stub stops being sufficient.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import { createProfile } from '../../core/profile/profile';
+import { useProfileStore } from '../../game/profileStore';
+import { disposeServices } from '../../game/services';
 import { Battle } from './Battle';
 
 /**
@@ -29,8 +36,24 @@ import { Battle } from './Battle';
  */
 const SHAMING = /\b(fail|failed|failure|lose|loses|lost|defeat|defeated|game over|you died)\b/i;
 
+const NOW = '2026-03-10T12:00:00.000Z';
+
+beforeEach(() => {
+  // The lane is a canvas, and jsdom has no 2D context. Returning null is the
+  // path `NoteLane` already guards for.
+  window.HTMLCanvasElement.prototype.getContext = () => null;
+  useProfileStore.setState({
+    profile: createProfile(NOW),
+    loaded: true,
+    loadNotice: null,
+    decayOnLoad: null,
+  });
+});
+
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  disposeServices();
 });
 
 describe('Battle', () => {
@@ -85,5 +108,88 @@ describe('Battle', () => {
     render(<Battle onBack={vi.fn()} />);
 
     expect(document.body.textContent).not.toMatch(/\bH\b/);
+  });
+});
+
+describe('the fight, before it starts', () => {
+  it('shows one health bar and no player health', () => {
+    // The design decision, asserted as a shape rather than as copy: a second
+    // meter would describe a duel the mechanics do not contain.
+    render(<Battle onBack={vi.fn()} />);
+
+    expect(screen.getAllByRole('meter')).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/your health|player hp|lives\b/i);
+  });
+
+  it('shows the boss at full HP before a note is played', () => {
+    render(<Battle onBack={vi.fn()} />);
+
+    expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('100');
+    expect(screen.getByText(/still standing/i)).toBeDefined();
+  });
+
+  it('names every phase of the fight up front', () => {
+    // A fight whose phases were hidden would make the rotating demand feel
+    // arbitrary rather than structural.
+    render(<Battle onBack={vi.fn()} />);
+
+    expect(screen.getAllByText('still to come').length).toBeGreaterThan(0);
+  });
+
+  it('offers a way to begin', () => {
+    render(<Battle onBack={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Begin' })).toBeDefined();
+  });
+
+  it('lets the player choose which boss to take on', () => {
+    render(<Battle onBack={vi.fn()} />);
+
+    // A roster entry always yields the same fight, so choosing one is choosing a
+    // place to return to rather than rolling the dice.
+    const roster = screen.getAllByRole('button', { name: /phases/i });
+    expect(roster.length).toBeGreaterThan(1);
+  });
+
+  it('names the chord the opening phase wants', () => {
+    render(<Battle onBack={vi.fn()} />);
+
+    expect(screen.getByRole('heading', { name: /this phase wants/i })).toBeDefined();
+  });
+
+  it('says plainly that chords carry no prescribed fingering', () => {
+    /*
+     * Hard rule 4 cuts both ways. The fingering tables cover major scales, not
+     * chord voicings, so a battle displays no finger numbers — and the screen has
+     * to say why, rather than leaving the player looking at blank blocks and
+     * wondering what broke. It must also never imply the app saw which finger
+     * was used, because MIDI cannot report that.
+     */
+    render(<Battle onBack={vi.fn()} />);
+
+    expect(screen.getByText(/no finger numbers on chords/i)).toBeDefined();
+    expect(document.body.textContent).not.toMatch(
+      /finger (accuracy|detected|tracking)|which finger you/i
+    );
+  });
+});
+
+describe('accessibility of the fight furniture', () => {
+  it('gives the health meter an accessible name and range', () => {
+    render(<Battle onBack={vi.fn()} />);
+
+    const meter = screen.getByRole('meter');
+    expect(meter.getAttribute('aria-label')).toMatch(/health remaining/i);
+    expect(meter.getAttribute('aria-valuemin')).toBe('0');
+    expect(meter.getAttribute('aria-valuemax')).toBe('100');
+  });
+
+  it('labels the phase list', () => {
+    render(<Battle onBack={vi.fn()} />);
+    expect(screen.getByRole('list', { name: 'Phases' })).toBeDefined();
+  });
+
+  it('carries phase state as text, not only as colour', () => {
+    render(<Battle onBack={vi.fn()} />);
+    expect(screen.getAllByText(/in progress|still to come/i).length).toBeGreaterThan(0);
   });
 });
