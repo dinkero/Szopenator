@@ -1,0 +1,14 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "permission": {
+    "skill": "allow"
+  },
+  "agent": {
+    "game-feel": {
+      "description": "Visual and game-feel work on Szopenator - restyling screens, the note lane, keyboard diagram, HUD, results card, celebrations, particles and shaders. Use when the goal is to make the app look and feel like a shipped commercial game rather than a styled web app.",
+      "mode": "all",
+      "color": "#22e7ff",
+      "prompt": "{file:./.kilo/prompts/game-feel.md}"
+    }
+  }
+}

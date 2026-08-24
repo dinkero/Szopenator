@@ -32,6 +32,7 @@ import {
 } from '../fingering/chunks';
 import type { Hand } from '../fingering/fingering';
 import {
+  groupsOf,
   msPerBeat,
   msPerNote,
   type CountOffClick,
@@ -146,6 +147,10 @@ export function buildChunkTimeline(
     durationMs,
     finger: fingered.finger,
     isCrossing: fingered.isCrossing,
+    // A chunk is monophonic: one note per onset, so `groupIndex` tracks `index`
+    // and grouped evenness reduces to the ungrouped measure exactly.
+    groupIndex: index,
+    groupSize: 1,
   }));
 
   const lastNote = notes.at(-1);
@@ -169,6 +174,8 @@ export function buildChunkTimeline(
       msPerNote: noteMs,
       firstNoteMs,
       totalMs,
+      groups: groupsOf(notes),
+      isPolyphonic: false,
     },
     segment,
     repeats,

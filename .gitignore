@@ -15,5 +15,15 @@ coverage/
 .vscode/
 .idea/
 
+# Screenshot tooling. Playwright lives in a Python venv deliberately outside
+# package.json: the helpers are Python, and the shipped dependency tree — which
+# is what ends up inside the Windows .exe — must not grow a browser automation
+# stack. Recreate with:
+#   python3 -m venv .venv-playwright
+#   .venv-playwright/bin/pip install playwright
+#   .venv-playwright/bin/playwright install chromium
+.venv-playwright/
+screenshots/
+
 # Copyrighted source material — reference only, never committed
 *.pdf

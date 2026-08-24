@@ -109,6 +109,14 @@ export interface DrillSession {
   pause: () => void;
   resume: () => void;
   retry: () => Promise<void>;
+  /**
+   * Runs the drill again without showing the idle overlay.
+   *
+   * The same teardown as `retry`, minus the trip through `idle` that mounts the
+   * "Ready?" prompt — for a practice loop where the player has already decided
+   * to go again.
+   */
+  restart: () => Promise<void>;
   abandon: () => void;
   /** Attempt time in ms; read from a ref, for the animation loop. */
   elapsedMs: () => number;
@@ -120,8 +128,50 @@ export interface DrillSession {
   attemptCount: () => number;
 }
 
-/** How many recent hits to keep for the flash overlay. */
-const RECENT_HIT_LIMIT = 12;
+/**
+ * How many recent *onsets* to keep for the flash overlay.
+ *
+ * Counted in onsets rather than notes because the lane's colour map is fed from
+ * `recentHits`, and a flat cap of 12 notes means a four-note chord burns four
+ * slots — leaving only about three chord positions coloured. Chords break a
+ * per-note cap; the thing the player is tracking is positions in the material,
+ * and a chord is one position.
+ */
+const RECENT_ONSET_LIMIT = 12;
+
+/**
+ * Trims a hit list to the most recent `RECENT_ONSET_LIMIT` onset groups.
+ *
+ * Groups are identified by `groupIndex` off the timeline rather than by
+ * comparing timestamps: the played onsets of one chord are deliberately *not*
+ * equal — their spread is a scored quantity — so time is not a sound key.
+ *
+ * For monophonic material every note is its own group, so this keeps exactly the
+ * last 12 notes and behaves identically to the flat cap it replaces.
+ *
+ * Exported for test only. The alternative was to prove the chord-starvation fix
+ * by mounting a React drill screen, which would test the renderer rather than
+ * the arithmetic that was actually wrong.
+ */
+export function trimToRecentOnsets(
+  hits: readonly LiveHit[],
+  groupIndexByNote: ReadonlyMap<number, number>
+): LiveHit[] {
+  const seen: number[] = [];
+  // Walked backwards, so "the last 12 groups" is decided by the newest hits.
+  for (let i = hits.length - 1; i >= 0; i -= 1) {
+    const hit = hits[i];
+    if (hit === undefined) continue;
+    const group = groupIndexByNote.get(hit.noteIndex) ?? hit.noteIndex;
+    if (!seen.includes(group)) {
+      seen.push(group);
+      if (seen.length > RECENT_ONSET_LIMIT) break;
+    }
+  }
+
+  const keep = new Set(seen.slice(0, RECENT_ONSET_LIMIT));
+  return hits.filter((h) => keep.has(groupIndexByNote.get(h.noteIndex) ?? h.noteIndex));
+}
 
 export interface DrillSessionOptions {
   /**
@@ -145,6 +195,43 @@ export interface DrillSessionOptions {
    * an earlier attempt says so here.
    */
   readonly priorAttempts?: number;
+  /**
+   * Overrides the player's count-off preference for this session.
+   *
+   * A practice loop wants to restart instantly; four beats of clicking between
+   * every pass of a two-bar figure is most of the elapsed time. `buildTimeline`
+   * already accepts zero — it rejects only negative and non-integer values — so
+   * this needed no change below.
+   *
+   * Left undefined the player's setting wins, which is the right default: this
+   * is a per-surface override, not a competing preference.
+   */
+  readonly countOffBeatsOverride?: number;
+  /**
+   * Uses this timeline instead of deriving one from the instance.
+   *
+   * The escape hatch that lets a chord or progression surface reuse the whole
+   * drill loop — count-off, live scoring, recording, final grade — without this
+   * hook learning what a chord is. `buildChordTimeline` already emits a plain
+   * `NoteTimeline`, which is the contract the lane, the live scorer,
+   * `scoreAttempt` and the recorder all speak, so nothing downstream can tell
+   * which builder ran.
+   *
+   * The instance still supplies bpm, tonic and the cell it is attributed to, so
+   * the caller must hand over a timeline that genuinely matches its instance.
+   */
+  readonly timelineOverride?: NoteTimeline | null;
+  /**
+   * When false, this session does not count attempts.
+   *
+   * A practice loop must not inflate the attempt counter. The counter's job is
+   * to decide whether the Daily Challenge's clean-first-attempt bonus is still
+   * available, and a Workshop room that ran the loop eleven times would spend
+   * that bonus permanently without the player ever having entered the daily.
+   *
+   * Defaults to true, so the drill screen is unaffected.
+   */
+  readonly countsAttempts?: boolean;
 }
 
 export function useDrillSession(
@@ -152,6 +239,7 @@ export function useDrillSession(
   options: DrillSessionOptions = {}
 ): DrillSession {
   const isDaily = options.isDaily ?? false;
+  const countsAttempts = options.countsAttempts ?? true;
   const services = getServices();
   const profile = useProfileStore((s) => s.profile);
   const updateProfile = useProfileStore((s) => s.update);
@@ -167,9 +255,25 @@ export function useDrillSession(
   // Derived, not stored: the timeline is a pure function of the drill and the
   // count-off preference, so deriving it avoids a state/effect round trip that
   // would render the screen twice on entry.
+  const countOffBeats = options.countOffBeatsOverride ?? profile.settings.countOffBeats;
+  const timelineOverride = options.timelineOverride ?? null;
+
   const timeline = useMemo(
-    () => buildTimelineFor(instance, profile.settings.countOffBeats),
-    [instance, profile.settings.countOffBeats]
+    () => timelineOverride ?? buildTimelineFor(instance, countOffBeats),
+    [timelineOverride, instance, countOffBeats]
+  );
+
+  /**
+   * Note index -> onset group, for the recent-hit cap.
+   *
+   * Derived from the timeline rather than carried on `LiveHit`, because
+   * `LiveHit` is `core/scoring/live`'s shape and widening it would touch the
+   * live scorer and every test asserting on its output — for a fact the timeline
+   * already holds.
+   */
+  const groupIndexByNote = useMemo(
+    () => new Map(timeline.notes.map((n) => [n.index, n.groupIndex])),
+    [timeline]
   );
 
   const scorerRef = useRef<LiveScorer | null>(null);
@@ -315,15 +419,17 @@ export function useDrillSession(
       publishCombo(update.state.combo);
 
       if (update.hits.length > 0) {
-        setRecentHits((prev) => [...prev, ...update.hits].slice(-RECENT_HIT_LIMIT));
+        setRecentHits((prev) => trimToRecentOnsets([...prev, ...update.hits], groupIndexByNote));
       }
       if (update.ghosts.length > 0) {
-        setRecentGhosts((prev) => [...prev, ...update.ghosts].slice(-RECENT_HIT_LIMIT));
+        // Ghosts have no expected note and therefore no group, so they keep the
+        // flat cap. A sprayed note is its own event, not part of a chord.
+        setRecentGhosts((prev) => [...prev, ...update.ghosts].slice(-RECENT_ONSET_LIMIT));
       }
     });
 
     return unsubscribe;
-  }, [services, publishCombo]);
+  }, [services, publishCombo, groupIndexByNote]);
 
   /* ---------------------------------------------------------------------- */
   /* Expiry ticking                                                          */
@@ -343,7 +449,7 @@ export function useDrillSession(
         const update = scorer.tick(elapsedMs());
         if (update.hits.length > 0) {
           setLive(update.state);
-          setRecentHits((prev) => [...prev, ...update.hits].slice(-RECENT_HIT_LIMIT));
+          setRecentHits((prev) => trimToRecentOnsets([...prev, ...update.hits], groupIndexByNote));
           services.sfx.miss();
           // A note timing out breaks the combo just as surely as a wrong one, so
           // it must go through the same path: this is where a run dies when the
@@ -358,7 +464,7 @@ export function useDrillSession(
     return () => {
       cancelAnimationFrame(frame);
     };
-  }, [phase, elapsedMs, services, publishCombo]);
+  }, [phase, elapsedMs, services, publishCombo, groupIndexByNote]);
 
   /* ---------------------------------------------------------------------- */
   /* Completion                                                              */
@@ -614,7 +720,10 @@ export function useDrillSession(
     // attempt happens, and inflating the count would silently deny the daily
     // bonus on the run that does start. Mutating a ref outside render is
     // legitimate; this is an event handler, not a render pass.
-    attemptCountRef.current += 1;
+    //
+    // A practice surface opts out: its loop would otherwise spend the daily
+    // clean-first bonus on runs that were never the daily.
+    if (countsAttempts) attemptCountRef.current += 1;
 
     audio.setBpm(instance.bpm);
     audio.setMasterVolume(profile.settings.masterVolume);
@@ -692,7 +801,16 @@ export function useDrillSession(
     }, Math.max(0, totalMs));
   }, [services, instance, profile.settings, finish, changePhase]);
 
-  const abandon = useCallback(() => {
+  /**
+   * Stops everything and clears the attempt state.
+   *
+   * Split out of `abandon` so that ending an attempt and *announcing* that it
+   * ended are separate decisions. `abandon` returns the screen to idle, which is
+   * correct when the player has stopped; a restart wants the identical teardown
+   * without the idle frame in between, because that frame is what shows the
+   * "Ready?" overlay.
+   */
+  const teardown = useCallback((): void => {
     const { bus, recorder, music, metronome, audio } = services;
 
     if (finishTimerRef.current !== null) {
@@ -706,19 +824,23 @@ export function useDrillSession(
     metronome.stop();
     audio.stopTransport();
     setComboIntensityVar(0);
-    // Abandoning is a decision, not a dropped combo. No loss signal.
+    // Stopping is a decision, not a dropped combo. No loss signal.
     comboTierRef.current = 0;
 
     scorerRef.current = null;
     startWallClockRef.current = null;
     pausedAtRef.current = null;
 
-    changePhase('idle');
     setLive(INITIAL_LIVE_STATE);
     setRecentHits([]);
     setRecentGhosts([]);
     setCountOffBeat(0);
-  }, [services, changePhase]);
+  }, [services]);
+
+  const abandon = useCallback(() => {
+    teardown();
+    changePhase('idle');
+  }, [teardown, changePhase]);
 
   /**
    * Pauses the attempt.
@@ -761,6 +883,26 @@ export function useDrillSession(
     await start();
   }, [abandon, start]);
 
+  /**
+   * Runs the drill again without passing through idle.
+   *
+   * `retry` goes through `abandon`, which sets the phase to `idle` — and the
+   * drill screen renders its "Ready?" overlay on idle. For a training-room loop
+   * that overlay is the whole friction: the player has already decided to go
+   * again, and being asked to confirm it every pass is what makes practice feel
+   * ceremonial rather than immediate.
+   *
+   * `start` immediately moves to `countOff`, so tearing down without announcing
+   * idle means the phase goes `results` (or `playing`) straight to `countOff` and
+   * the overlay never mounts. Everything else — the scorer, the recorder, the
+   * bus, the transport — is reset exactly as `abandon` resets it, because it is
+   * the same function.
+   */
+  const restart = useCallback(async () => {
+    teardown();
+    await start();
+  }, [teardown, start]);
+
   // Tear down cleanly if the screen unmounts mid-attempt.
   useEffect(() => {
     return () => {
@@ -782,6 +924,7 @@ export function useDrillSession(
     pause,
     resume,
     retry,
+    restart,
     abandon,
     elapsedMs,
     attemptCount,

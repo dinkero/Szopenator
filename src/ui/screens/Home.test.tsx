@@ -26,7 +26,16 @@ import type { PitchClass } from '../../core/theory/pitch';
 import { STARTER_KEYS } from '../../data/drills';
 import { FLAT_KEYS, SHARP_KEYS } from '../../data/skillTree';
 import { useProfileStore } from '../../game/profileStore';
-import { Home } from './Home';
+import { Home, type HomeProps } from './Home';
+
+/**
+ * Every callback Home requires.
+ *
+ * Spelled out as a type rather than inferred, so adding a nav destination is a
+ * compile error here instead of a runtime `undefined` handler on a button the
+ * tests do not happen to click.
+ */
+type HomeCallbacks = { [K in keyof HomeProps]: HomeProps[K] };
 
 /** Local noon, so `todayKey()`'s local-midnight arithmetic is unambiguous. */
 const TODAY = new Date(2026, 0, 1, 12, 0, 0);
@@ -45,16 +54,19 @@ function withUnlocked(...nodeIds: string[]): (profile: Profile) => Profile {
   return (profile) => ({ ...profile, unlockedNodeIds: nodeIds });
 }
 
-function renderHome(): { rerender: () => void } {
-  const props = {
+function renderHome(): { rerender: () => void; props: HomeCallbacks } {
+  const props: HomeCallbacks = {
     onStartDrill: vi.fn(),
     onOpenSettings: vi.fn(),
     onOpenSkillTree: vi.fn(),
     onOpenMasteryGrid: vi.fn(),
     onOpenStats: vi.fn(),
+    onOpenWorkshop: vi.fn(),
+    onOpenBattle: vi.fn(),
   };
   const view = render(<Home {...props} />);
   return {
+    props,
     rerender: () => {
       view.rerender(<Home {...props} />);
     },

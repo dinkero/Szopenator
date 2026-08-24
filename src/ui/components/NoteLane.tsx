@@ -57,6 +57,19 @@ function themeColour(name: string, fallback: string): string {
   return value === '' ? fallback : value;
 }
 
+/**
+ * The canvas `font` shorthand for the display face, at a given weight and size.
+ *
+ * Canvas text does not inherit anything, so a hardcoded family here bypasses
+ * `--font-display` entirely and the one place the player reads a number *inside*
+ * the playfield renders in a different typeface from every number around it.
+ * Read from the token for the same reason the colours are.
+ */
+function themeFont(weight: number, sizePx: number): string {
+  const family = themeColour('--font-display', 'system-ui, sans-serif');
+  return `${weight} ${sizePx}px ${family}`;
+}
+
 export function NoteLane({
   timeline,
   elapsedMs,
@@ -105,6 +118,11 @@ export function NoteLane({
       text: themeColour('--text-bright', '#f2f6ff'),
       ghost: themeColour('--grade-ghost', '#a86bff'),
     };
+
+    // Resolved once per draw-loop setup, not per frame: reading a computed style
+    // forces a style recalculation, which is not something to do 60 times a
+    // second inside the note lane.
+    const fingerFont = themeFont(600, 11);
 
     let frame = 0;
 
@@ -256,7 +274,7 @@ export function NoteLane({
         if (note.finger !== null && w > 13 && noteHeight > 13) {
           context.globalAlpha = 1;
           context.fillStyle = colours.text;
-          context.font = '600 11px system-ui, sans-serif';
+          context.font = fingerFont;
           context.textAlign = 'center';
           context.textBaseline = 'middle';
           context.fillText(String(note.finger), x + w / 2, y + noteHeight / 2);

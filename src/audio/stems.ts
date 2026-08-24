@@ -55,6 +55,40 @@ export function comboIntensity(combo: number): number {
   return Math.min(1, Math.max(0, combo / top));
 }
 
+/**
+ * Combo at which overdrive begins — the top stem tier.
+ *
+ * Not a separate number: overdrive starts exactly where `comboIntensity` stops
+ * climbing, so the two channels hand off without a gap or an overlap.
+ */
+export const OVERDRIVE_START_COMBO = STEM_TIERS.at(-1)?.minCombo ?? 100;
+
+/** Combo at which overdrive is fully on. */
+export const OVERDRIVE_MAX_COMBO = 250;
+
+/**
+ * Escalation *above* the top stem tier, 0–1.
+ *
+ * `comboIntensity` clamps at 1 when the last stem enters at combo 100, and it
+ * has to: there are exactly four stems and four tiers, so past that point there
+ * is nothing left to layer in. But a player holding a 200-note run deserves to
+ * see the screen keep responding, and the answer is headroom rather than a fifth
+ * stem that does not exist.
+ *
+ * So this is a second, independent channel: 0 until combo 100, then ramping to 1
+ * at 250. Drives `--combo-overdrive`, which the visual layer uses for chromatic
+ * fringe and bloom past the point where the mix is already full.
+ *
+ * Deliberately *not* folded into `comboIntensity`: that function's contract is
+ * "how much of the stem stack is in", it is used to drive filter brightness
+ * against the stems, and 24 tests pin its behaviour. Two facts, two functions.
+ */
+export function overdriveIntensity(combo: number): number {
+  const span = OVERDRIVE_MAX_COMBO - OVERDRIVE_START_COMBO;
+  if (span <= 0) return combo >= OVERDRIVE_START_COMBO ? 1 : 0;
+  return Math.min(1, Math.max(0, (combo - OVERDRIVE_START_COMBO) / span));
+}
+
 /** Combo needed for the next stem, or `null` once everything is playing. */
 export function nextStemThreshold(combo: number): number | null {
   for (const { minCombo } of STEM_TIERS) {

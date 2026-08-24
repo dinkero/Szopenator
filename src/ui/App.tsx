@@ -17,6 +17,8 @@ import { Settings } from './screens/Settings';
 import { SkillTreeScreen } from './screens/SkillTree';
 import { MasteryGridScreen } from './screens/MasteryGrid';
 import { Stats } from './screens/Stats';
+import { Workshop } from './screens/Workshop';
+import { Battle } from './screens/Battle';
 
 type Screen =
   | { readonly name: 'home' }
@@ -24,6 +26,12 @@ type Screen =
   | { readonly name: 'skillTree' }
   | { readonly name: 'mastery' }
   | { readonly name: 'stats' }
+  /* Practice surface and boss fight. Both are routed from here rather than from
+     inside a feature screen so that adding either one never required editing
+     this file twice — the stubs land with the route, and the features grow into
+     them without touching the shell again. */
+  | { readonly name: 'workshop' }
+  | { readonly name: 'battle' }
   | {
       readonly name: 'drill';
       readonly instance: DrillInstance;
@@ -113,6 +121,12 @@ export function App(): React.JSX.Element {
                   }}
                   onOpenStats={() => {
                     setScreen({ name: 'stats' });
+                  }}
+                  onOpenWorkshop={() => {
+                    setScreen({ name: 'workshop' });
+                  }}
+                  onOpenBattle={() => {
+                    setScreen({ name: 'battle' });
                   }}
                 />
               </motion.div>
@@ -224,6 +238,40 @@ export function App(): React.JSX.Element {
                 className="screen-wrapper"
               >
                 <Stats
+                  onBack={() => {
+                    setScreen({ name: 'home' });
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {screen.name === 'workshop' && (
+              <motion.div
+                key="workshop"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="screen-wrapper"
+              >
+                <Workshop
+                  onBack={() => {
+                    setScreen({ name: 'home' });
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {screen.name === 'battle' && (
+              <motion.div
+                key="battle"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ duration: 0.18 }}
+                className="screen-wrapper"
+              >
+                <Battle
                   onBack={() => {
                     setScreen({ name: 'home' });
                   }}

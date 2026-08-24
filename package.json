@@ -8,6 +8,7 @@
   "author": "Szopenator",
   "scripts": {
     "dev": "env -u ELECTRON_RUN_AS_NODE electron-vite dev",
+    "dev:renderer": "vite --port 5199",
     "build": "npm run typecheck && electron-vite build",
     "start": "npm run build && env -u ELECTRON_RUN_AS_NODE electron .",
     "preview": "env -u ELECTRON_RUN_AS_NODE electron-vite preview",

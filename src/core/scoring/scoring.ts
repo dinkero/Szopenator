@@ -56,6 +56,25 @@ export const COMPOSITE_WEIGHTS = {
 /** Evenness saturates here: a combined CV at or above this scores zero. */
 export const EVENNESS_CV_CEILING = 0.25;
 
+/**
+ * How far apart a chord's notes may land before the attack reads as spread.
+ *
+ * 45 ms sits between the `perfect` (35) and `great` (70) windows on purpose: a
+ * chord whose notes all land inside the perfect window reads as tight, and one
+ * whose spread exceeds a `great` is unambiguously rolled. Tunable, pinned by a
+ * test.
+ */
+export const CHORD_SPREAD_TOLERANCE_MS = 45;
+
+/**
+ * Match window for chord material, wider than the monophonic default.
+ *
+ * A rolled chord is one gesture, not four separate late notes, so the matcher
+ * needs room to claim all of its tones. This is the figure the scoring tests
+ * already established for chord input.
+ */
+export const CHORD_MATCH_WINDOW_MS = 200;
+
 export interface HitResult {
   /** Index of the expected note in the timeline. */
   readonly noteIndex: number;
@@ -86,6 +105,20 @@ export interface EvennessResult {
   readonly score: number;
   /** Per-note velocities, in play order — drives the evenness ribbon. */
   readonly velocities: readonly number[];
+  /**
+   * Mean spread within onset groups, in milliseconds. 0 for monophonic input,
+   * where every group holds one note and a spread is undefined.
+   */
+  readonly attackSpreadMs: number;
+  /**
+   * Coefficient of variation of velocity *within* groups, averaged.
+   *
+   * Reported and never scored. Voicing a melody note louder than the inner
+   * voices is correct technique; penalising it would teach the wrong thing. It
+   * is surfaced so a results card can describe the balance without claiming it
+   * is a fault.
+   */
+  readonly meanBalanceCV: number;
 }
 
 export interface DrillResult {
@@ -191,13 +224,149 @@ export function computeEvenness(
   const ioiCV = coefficientOfVariation(iois);
 
   if (velocities.length < 2) {
-    return { velocityCV: 0, ioiCV: 0, score: 100, velocities: [...velocities] };
+    return {
+      velocityCV: 0,
+      ioiCV: 0,
+      score: 100,
+      velocities: [...velocities],
+      attackSpreadMs: 0,
+      meanBalanceCV: 0,
+    };
   }
 
   const combined = (velocityCV + ioiCV) / 2;
   const score = 100 * (1 - clamp(combined, 0, EVENNESS_CV_CEILING) / EVENNESS_CV_CEILING);
 
-  return { velocityCV, ioiCV, score, velocities: [...velocities] };
+  // Monophonic input has one note per onset, so a within-group spread and a
+  // within-group balance are both undefined rather than zero-by-measurement.
+  return {
+    velocityCV,
+    ioiCV,
+    score,
+    velocities: [...velocities],
+    attackSpreadMs: 0,
+    meanBalanceCV: 0,
+  };
+}
+
+export interface EvennessSample {
+  readonly velocity: number;
+  readonly onsetMs: number;
+  readonly groupIndex: number;
+}
+
+/**
+ * Group-aware evenness, for material where notes share an onset.
+ *
+ * The ungrouped measure cannot describe a chord. Its inter-onset intervals
+ * alternate between ~0 (within a chord) and a full beat (between chords), which
+ * yields a coefficient of variation near 2 — far past the ceiling — so a
+ * *flawless* chord performance scores zero on evenness, and scores worse the
+ * better it is played, because tighter chords mean smaller intra-chord gaps.
+ * With evenness weighted at 0.2 that caps the composite at 80, a grade C, and
+ * puts gold mastery (evenness ≥ 85) permanently out of reach.
+ *
+ * So the signal is regrouped rather than reweighted. Three unitless terms, each
+ * measured against the same `EVENNESS_CV_CEILING` the monophonic path uses:
+ *
+ *  1. `groupVelocityCV` — variation across each group's *mean* velocity: is
+ *     every chord the same weight?
+ *  2. `groupIoiCV` — variation across *inter-group* intervals: is the pulse
+ *     steady? A chord counts as one onset.
+ *  3. `attackTerm` — mean within-group spread against
+ *     `CHORD_SPREAD_TOLERANCE_MS`: do a chord's notes land together? This is the
+ *     skill the lost intra-chord signal was actually measuring, restated as
+ *     something teachable.
+ *
+ * **Monophonic parity is load-bearing.** When every group holds one note, group
+ * means are the velocities themselves, group onsets are the note onsets, and the
+ * attack term is excluded — so this reduces *exactly* to `computeEvenness`. That
+ * is what keeps every stored personal best and mastery star valid, and it is
+ * asserted by test rather than by inspection.
+ *
+ * Reweighting evenness per drill was rejected: it would make the composite
+ * non-comparable across drills, corrupting the mastery grid and the SRS
+ * scheduler's rolling mean, and it would discard the most teachable chord skill.
+ */
+export function computeEvennessGrouped(samples: readonly EvennessSample[]): EvennessResult {
+  const velocities = samples.map((s) => s.velocity);
+
+  if (samples.length < 2) {
+    return {
+      velocityCV: 0,
+      ioiCV: 0,
+      score: 100,
+      velocities,
+      attackSpreadMs: 0,
+      meanBalanceCV: 0,
+    };
+  }
+
+  // Grouped by the timeline's own `groupIndex`, never by comparing onsets:
+  // float equality is not a sound test for simultaneity, and the played onsets
+  // are not simultaneous anyway — the spread between them is the thing being
+  // measured.
+  const byGroup = new Map<number, EvennessSample[]>();
+  for (const sample of samples) {
+    const existing = byGroup.get(sample.groupIndex);
+    if (existing === undefined) byGroup.set(sample.groupIndex, [sample]);
+    else existing.push(sample);
+  }
+
+  const groups = [...byGroup.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, members]) => {
+      const onsets = members.map((m) => m.onsetMs);
+      const vels = members.map((m) => m.velocity);
+      return {
+        // The moment the gesture landed is when its first note sounded, which is
+        // what a listener hears as the attack.
+        onsetMs: Math.min(...onsets),
+        meanVelocity: mean(vels),
+        spreadMs: members.length < 2 ? 0 : Math.max(...onsets) - Math.min(...onsets),
+        balanceCV: members.length < 2 ? 0 : coefficientOfVariation(vels),
+        size: members.length,
+      };
+    });
+
+  const groupVelocityCV = coefficientOfVariation(groups.map((g) => g.meanVelocity));
+
+  const groupIois: number[] = [];
+  for (let i = 1; i < groups.length; i += 1) {
+    const current = groups[i];
+    const previous = groups[i - 1];
+    if (current === undefined || previous === undefined) continue;
+    groupIois.push(current.onsetMs - previous.onsetMs);
+  }
+  const groupIoiCV = coefficientOfVariation(groupIois);
+
+  const attackSpreadMs = mean(groups.map((g) => g.spreadMs));
+  const meanBalanceCV = mean(groups.map((g) => g.balanceCV));
+
+  // Expressed on the same scale as the two CVs so all three can be averaged and
+  // clamped against one ceiling: a spread equal to the tolerance contributes
+  // exactly as much as a CV at the ceiling, i.e. zero score for that term.
+  const attackTerm = (attackSpreadMs / CHORD_SPREAD_TOLERANCE_MS) * EVENNESS_CV_CEILING;
+
+  const anyChords = groups.some((g) => g.size > 1);
+  const terms = anyChords
+    ? [groupVelocityCV, groupIoiCV, attackTerm]
+    : // No group holds more than one note: the attack term is undefined, not
+      // zero, and including it would inflate every monophonic score. Excluding
+      // it is what makes this identical to `computeEvenness`.
+      [groupVelocityCV, groupIoiCV];
+
+  const combined = mean(terms);
+  const score = 100 * (1 - clamp(combined, 0, EVENNESS_CV_CEILING) / EVENNESS_CV_CEILING);
+
+  return {
+    velocityCV: groupVelocityCV,
+    ioiCV: groupIoiCV,
+    score,
+    velocities,
+    attackSpreadMs,
+    meanBalanceCV,
+  };
 }
 
 /** Maps a composite score to a letter grade. */
@@ -353,6 +522,8 @@ export function scoreAttempt(
 
   const matched = hits.filter((h) => h.deltaMs !== null);
 
+  const groupIndexByNote = new Map(timeline.notes.map((n) => [n.index, n.groupIndex]));
+
   // Accuracy counts notes found. Extra notes cost combo, not accuracy — they
   // are penalised through the combo and the ghost count instead, so a player
   // who plays every right note plus one wrong one still reads as accurate.
@@ -364,10 +535,27 @@ export function scoreAttempt(
   const timingScore =
     hits.reduce((sum, h) => sum + TIMING_POINTS[h.timing], 0) / expectedNoteCount;
 
-  const evenness = computeEvenness(
-    matched.map((h) => h.velocity ?? 0),
-    matched.map((h) => h.playedTimeMs ?? 0)
-  );
+  /*
+   * Routed on the timeline, not on the input.
+   *
+   * The monophonic branch is the *same call* it always was, so its result is
+   * bit-identical to before this split existed — which is what keeps stored
+   * personal bests and mastery stars valid. The grouped branch needs each hit's
+   * `groupIndex`, which only the timeline knows, so the lookup happens here
+   * rather than being threaded through `HitResult`.
+   */
+  const evenness = timeline.isPolyphonic
+    ? computeEvennessGrouped(
+        matched.map((h) => ({
+          velocity: h.velocity ?? 0,
+          onsetMs: h.playedTimeMs ?? 0,
+          groupIndex: groupIndexByNote.get(h.noteIndex) ?? h.noteIndex,
+        }))
+      )
+    : computeEvenness(
+        matched.map((h) => h.velocity ?? 0),
+        matched.map((h) => h.playedTimeMs ?? 0)
+      );
 
   const composite =
     COMPOSITE_WEIGHTS.accuracy * accuracy +

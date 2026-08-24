@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { COMBO_TIERS } from '../core/progression/xp';
 import {
+  OVERDRIVE_MAX_COMBO,
+  OVERDRIVE_START_COMBO,
   STEM_ORDER,
   STEM_TIERS,
   activeStems,
   comboIntensity,
   nextStemThreshold,
+  overdriveIntensity,
   stemEnteringAt,
   stemTransition,
   tierForCombo,
@@ -162,5 +165,64 @@ describe('stemTransition', () => {
     expect(transition.enter).toEqual([]);
     expect(transition.exit).toEqual([]);
     expect(transition.isBreak).toBe(false);
+  });
+});
+
+/**
+ * Overdrive: the headroom above the top stem tier.
+ *
+ * `comboIntensity` clamps at 1 when the last stem enters, and it must: there are
+ * exactly four stems and four tiers, so past combo 100 there is nothing left to
+ * layer in. But a player holding a 200-note run deserves a screen that keeps
+ * responding, and the answer is a second channel rather than a fifth stem that
+ * does not exist.
+ */
+describe('overdrive', () => {
+  it('starts exactly where comboIntensity stops climbing', () => {
+    // Not an independent number: a gap or an overlap between the two channels
+    // would show as a visible stall or a jump at combo 100.
+    expect(OVERDRIVE_START_COMBO).toBe(STEM_TIERS.at(-1)?.minCombo);
+    expect(comboIntensity(OVERDRIVE_START_COMBO)).toBe(1);
+    expect(overdriveIntensity(OVERDRIVE_START_COMBO)).toBe(0);
+  });
+
+  it('stays at zero for the whole range the stems still cover', () => {
+    for (const combo of [0, 1, 9, 10, 25, 50, 99]) {
+      expect(overdriveIntensity(combo)).toBe(0);
+    }
+  });
+
+  it('ramps to one at the top of the range', () => {
+    expect(overdriveIntensity(OVERDRIVE_MAX_COMBO)).toBe(1);
+    expect(overdriveIntensity(175)).toBeCloseTo(0.5, 5);
+  });
+
+  it('clamps rather than climbing forever', () => {
+    // The reason `comboIntensity` clamps in the first place: an unbounded value
+    // driving a CSS filter would keep brightening past anything legible.
+    expect(overdriveIntensity(1000)).toBe(1);
+    expect(overdriveIntensity(Number.MAX_SAFE_INTEGER)).toBe(1);
+  });
+
+  it('never goes negative on a broken combo', () => {
+    expect(overdriveIntensity(0)).toBe(0);
+    expect(overdriveIntensity(-50)).toBe(0);
+  });
+
+  it('rises monotonically', () => {
+    let previous = -1;
+    for (let combo = 0; combo <= 300; combo += 5) {
+      const value = overdriveIntensity(combo);
+      expect(value).toBeGreaterThanOrEqual(previous);
+      previous = value;
+    }
+  });
+
+  it('leaves comboIntensity untouched', () => {
+    // Two facts, two functions. `comboIntensity` is used to drive filter
+    // brightness against the stems and is pinned by the tests above; overdrive
+    // must not have quietly changed its meaning.
+    expect(comboIntensity(50)).toBe(0.5);
+    expect(comboIntensity(200)).toBe(1);
   });
 });

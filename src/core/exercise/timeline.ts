@@ -84,6 +84,38 @@ export interface TimelineNote {
   readonly finger: Finger | null;
   /** True when this note is reached by a thumb-under or finger-over move. */
   readonly isCrossing: boolean;
+  /**
+   * Which onset group this note belongs to, 0-based.
+   *
+   * A chord is *N expected notes sharing one group*, not one expected note
+   * carrying N pitches. That distinction is load-bearing: `index` is the key
+   * used by `NoteLane`'s resolved map, `HitResult.noteIndex`, `LiveHit.noteIndex`
+   * and `LiveScorer`'s slot array, and the scorer genuinely does match each
+   * chord tone as a separate expectation. What those consumers lacked was only
+   * the *simultaneity fact*, so it is added beside `index` rather than changing
+   * its cardinality.
+   *
+   * For a monophonic timeline this equals `index`.
+   */
+  readonly groupIndex: number;
+  /** How many notes share this onset. 1 for every monophonic note. */
+  readonly groupSize: number;
+}
+
+/**
+ * One onset in a timeline: a single note, or every note of a chord.
+ *
+ * Carried alongside `notes` rather than replacing it, so the flat per-note list
+ * every existing consumer reads stays exactly as it was.
+ */
+export interface NoteGroup {
+  readonly groupIndex: number;
+  /** Onset in milliseconds from the start of the attempt. */
+  readonly timeMs: number;
+  /** Indices into `NoteTimeline.notes`, ascending. */
+  readonly noteIndices: readonly number[];
+  /** The sounding notes of this onset, ascending by pitch. */
+  readonly notes: readonly MidiNote[];
 }
 
 export interface CountOffClick {
@@ -106,6 +138,13 @@ export interface NoteTimeline {
   readonly firstNoteMs: number;
   /** Total attempt length, including count-off and the final note's duration. */
   readonly totalMs: number;
+  /**
+   * Onsets in time order. One entry per distinct onset, so a four-note chord is
+   * one group of four rather than four groups of one.
+   */
+  readonly groups: readonly NoteGroup[];
+  /** True when any group holds more than one note. */
+  readonly isPolyphonic: boolean;
 }
 
 /** Milliseconds per beat for a tempo. */
@@ -122,6 +161,53 @@ export function msPerNote(bpm: number, subdivision: Subdivision): number {
 /** Beats occupied by one note of the given subdivision. */
 export function beatsPerNote(subdivision: Subdivision): number {
   return BEATS_PER_NOTE[subdivision];
+}
+
+/**
+ * The subdivision that lasts a given number of beats, or `null`.
+ *
+ * The reverse of `beatsPerNote`. A chord timeline is specified in beats per
+ * chord, but `NoteTimeline.spec` carries a `Subdivision`, and inventing a
+ * plausible-looking one for an unrepresentable duration would put `msPerNote`
+ * and the spec out of step. Callers get `null` and must decide.
+ */
+export function subdivisionForBeats(beats: number): Subdivision | null {
+  return SUBDIVISION_ORDER.find((s) => BEATS_PER_NOTE[s] === beats) ?? null;
+}
+
+/**
+ * Collects notes into onset groups.
+ *
+ * Grouping is by the `groupIndex` the builder already assigned rather than by
+ * comparing `timeMs` values, because float equality is not a sound basis for
+ * "these notes are simultaneous" — and the builder knows the answer exactly.
+ *
+ * Used by every builder, monophonic ones included, so the back-compat invariant
+ * (`groupIndex === index`, `groupSize === 1`, one group per note) is produced by
+ * the same code that produces the polyphonic case rather than asserted twice.
+ */
+export function groupsOf(notes: readonly TimelineNote[]): NoteGroup[] {
+  const byGroup = new Map<number, TimelineNote[]>();
+
+  for (const note of notes) {
+    const existing = byGroup.get(note.groupIndex);
+    if (existing === undefined) byGroup.set(note.groupIndex, [note]);
+    else existing.push(note);
+  }
+
+  return [...byGroup.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([groupIndex, members]) => {
+      const ascending = [...members].sort((a, b) => a.note - b.note);
+      const first = members[0];
+      return {
+        groupIndex,
+        // Every member of a group shares one onset by construction.
+        timeMs: first?.timeMs ?? 0,
+        noteIndices: ascending.map((n) => n.index),
+        notes: ascending.map((n) => n.note),
+      };
+    });
 }
 
 /**
@@ -210,6 +296,11 @@ export function buildTimeline(spec: ExerciseSpec): NoteTimeline {
     durationMs,
     finger: fingers[index] ?? null,
     isCrossing: crossings.has(index),
+    // A scale run is one note per onset: `index` and `groupIndex` coincide, and
+    // every group has size 1. This is the monophonic parity case that keeps
+    // grouped evenness bit-identical to the ungrouped measure.
+    groupIndex: index,
+    groupSize: 1,
   }));
 
   const lastNote = timelineNotes.at(-1);
@@ -223,6 +314,145 @@ export function buildTimeline(spec: ExerciseSpec): NoteTimeline {
     msPerNote: noteMs,
     firstNoteMs,
     totalMs,
+    groups: groupsOf(timelineNotes),
+    isPolyphonic: false,
+  };
+}
+
+export interface ChordTimelineSpec {
+  /**
+   * The chords, in play order. `notes` are sounding MIDI notes — build them with
+   * `core/theory/chord`'s `buildChord` rather than assembling pitches here, so
+   * voicing and slash-bass rules live in one place. `symbol` is the display
+   * string, which the caller already has from `chordSymbol`.
+   */
+  readonly chords: readonly { readonly notes: readonly MidiNote[]; readonly symbol: string }[];
+  readonly bpm: number;
+  readonly beatsPerChord: number;
+  readonly countOffBeats: number;
+}
+
+/**
+ * A chord timeline, plus the symbols it was built from.
+ *
+ * The symbols ride alongside rather than inside `NoteTimeline` for the same
+ * reason `ChunkTimeline` carries its segment: `NoteTimeline` is a fixed shape
+ * shared with scale drills, and a chord screen needs to name what it is asking
+ * for. Letter names and chord symbols only — never staff notation.
+ */
+export interface ChordTimeline {
+  readonly timeline: NoteTimeline;
+  /** One symbol per group, indexed by `groupIndex`. */
+  readonly symbols: readonly string[];
+}
+
+/**
+ * Lays a chord sequence out in time.
+ *
+ * Every note of a chord gets its own `index` and its own entry in `notes`, so
+ * the live scorer, `matchEvents` and the lane all keep working per pitch exactly
+ * as they do for a scale. The chord-ness is expressed only through the shared
+ * `groupIndex`, which is what grouped evenness reads.
+ *
+ * Onsets are `firstNoteMs + groupIndex * chordMs` rather than an accumulated
+ * running total, matching `buildTimeline` and `buildChunkTimeline`: two modules
+ * that disagree about where a beat sits would put the lane and the scorer out of
+ * step.
+ *
+ * Fingering is `null` throughout. The fingering tables cover major scales, not
+ * chord voicings, and fabricating plausible-looking finger numbers for a chord
+ * would be exactly the overclaim `AGENTS.md` forbids.
+ */
+export function buildChordTimeline(spec: ChordTimelineSpec): ChordTimeline {
+  if (spec.chords.length === 0) {
+    throw new Error('Cannot build a chord timeline with no chords');
+  }
+  if (spec.countOffBeats < 0 || !Number.isInteger(spec.countOffBeats)) {
+    throw new Error(`countOffBeats must be a non-negative integer, got ${spec.countOffBeats}`);
+  }
+  if (spec.beatsPerChord <= 0) {
+    throw new Error(`beatsPerChord must be positive, got ${spec.beatsPerChord}`);
+  }
+
+  const emptyChord = spec.chords.findIndex((c) => c.notes.length === 0);
+  if (emptyChord !== -1) {
+    throw new Error(`Chord at position ${emptyChord} has no notes`);
+  }
+
+  const beatMs = msPerBeat(spec.bpm);
+  const chordMs = beatMs * spec.beatsPerChord;
+  const firstNoteMs = beatMs * spec.countOffBeats;
+
+  const countOff: CountOffClick[] = Array.from({ length: spec.countOffBeats }, (_, i) => ({
+    beat: i + 1,
+    timeMs: i * beatMs,
+    isDownbeat: i === 0,
+  }));
+
+  // Matches the 10% gap the other builders use, so repeated voicings stay
+  // legible in the lane without the progression feeling staccato.
+  const durationMs = chordMs * 0.9;
+
+  const notes: TimelineNote[] = [];
+  spec.chords.forEach((chord, groupIndex) => {
+    const ascending = [...chord.notes].sort((a, b) => a - b);
+    for (const note of ascending) {
+      notes.push({
+        index: notes.length,
+        note,
+        timeMs: firstNoteMs + groupIndex * chordMs,
+        durationMs,
+        finger: null,
+        isCrossing: false,
+        groupIndex,
+        groupSize: ascending.length,
+      });
+    }
+  });
+
+  const lastGroupStart = firstNoteMs + (spec.chords.length - 1) * chordMs;
+  const totalMs = lastGroupStart + chordMs;
+
+  const lowest = notes.reduce((min, n) => Math.min(min, n.note), Number.POSITIVE_INFINITY);
+
+  /*
+   * The spec a chord timeline reports.
+   *
+   * `NoteTimeline.spec` is part of a shape shared with scale drills and screens
+   * read `countOffBeats` and `bpm` off it, so it has to be filled in. Every
+   * field is set to something true of the actual material rather than to a
+   * flattering default: the lowest sounding note really is where this starts,
+   * and `octaves: 1` because a voicing spans far less than the ladder's idea of
+   * an octave run. `subdivision` is only representable when the chord lasts a
+   * ladder duration; a 3-beat chord has no honest answer, so it falls back to
+   * `quarter` and `msPerNote` carries the real figure.
+   */
+  const subdivision = subdivisionForBeats(spec.beatsPerChord) ?? 'quarter';
+
+  return {
+    timeline: {
+      spec: {
+        startNote: Number.isFinite(lowest) ? lowest : 60,
+        scaleType: 'major',
+        hand: 'right',
+        octaves: 1,
+        direction: 'up',
+        bpm: spec.bpm,
+        subdivision,
+        countOffBeats: spec.countOffBeats,
+      },
+      notes,
+      countOff,
+      msPerBeat: beatMs,
+      // The gap between *onsets*, which for a chord timeline is the gap between
+      // chords. A chord's own notes share an onset, so they contribute no gap.
+      msPerNote: chordMs,
+      firstNoteMs,
+      totalMs,
+      groups: groupsOf(notes),
+      isPolyphonic: notes.some((n) => n.groupSize > 1),
+    },
+    symbols: spec.chords.map((c) => c.symbol),
   };
 }
 

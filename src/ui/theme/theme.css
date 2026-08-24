@@ -6,6 +6,67 @@
  * Component styles must consume these variables, never raw hex values.
  */
 
+/*
+ * Typography is self-hosted, and has to be.
+ *
+ * `index.html` sets a strict CSP with no `font-src`, so `default-src 'self'`
+ * blocks every remote font. A `@import` from a CDN would silently fail in the
+ * packaged app and fall through to `system-ui` — which is exactly what was
+ * happening before these faces were vendored: the tokens named 'Rajdhani' and
+ * 'JetBrains Mono', neither was in the repo, and the app's typographic voice
+ * was not shipping at all.
+ *
+ * Chakra Petch is the display face: OFL, squared and clipped-cornered, which is
+ * the hard arcade-cabinet chrome the aesthetic is committed to. Latin subset
+ * only, since all copy is English. `font-display: block` rather than `swap`
+ * because the whole layout is built on tabular numerals at large sizes and a
+ * reflow from a fallback metric is more jarring than a brief blank.
+ *
+ * Paths are relative so Vite fingerprints and rewrites them; the files live in
+ * `assets/fonts/` at the repo root, not in `public/`, so they are hashed like
+ * any other module asset.
+ */
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 500;
+  font-display: block;
+  src: url('../../../assets/fonts/chakra-petch-500.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url('../../../assets/fonts/chakra-petch-600.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Chakra Petch';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url('../../../assets/fonts/chakra-petch-700.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Variable weight axis 100–800; one file covers every mono weight used. */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: block;
+  src: url('../../../assets/fonts/jetbrains-mono-var.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   /* Surfaces — near-black with a blue cast, not pure grey */
   --bg-void: #05060f;
@@ -56,8 +117,9 @@
   --glow-md: 0 0 14px currentColor;
   --glow-lg: 0 0 28px currentColor;
 
-  /* Type */
-  --font-display: 'Rajdhani', 'Eurostile', 'Bahnschrift', system-ui, sans-serif;
+  /* Type. The first family in each stack is vendored above, so the fallbacks
+     are a genuine safety net rather than the thing that actually renders. */
+  --font-display: 'Chakra Petch', 'Eurostile', 'Bahnschrift', system-ui, sans-serif;
   --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', ui-monospace, monospace;
 
@@ -75,9 +137,59 @@
   --radius-md: 8px;
   --radius-lg: 14px;
 
+  /* Chamfers. The arcade half of the aesthetic reads as *cut* corners, not
+     rounded ones — a clipped plate rather than a soft card. Consumed via
+     `clip-path: polygon(...)`; sizes are kept as tokens so a panel, a button and
+     a results plate cut at the same angle instead of each picking a number. */
+  --chamfer-sm: 6px;
+  --chamfer-md: 12px;
+  --chamfer-lg: 22px;
+
   /* Combo intensity: driven from JS as the combo tiers escalate (plan §6).
      0 = clean, 1 = maximum saturation/bloom. */
   --combo-intensity: 0;
+
+  /* Overdrive: the headroom *above* the top stem tier.
+     `--combo-intensity` reaches 1 when the last stem enters at combo 100 and
+     clamps there, because there are exactly four stems and four tiers. Rather
+     than invent a fifth stem, this second channel carries 100 -> 250, so the
+     screen can keep escalating after the mix has stopped adding layers.
+     Driven from `overdriveIntensity` in audio/stems. */
+  --combo-overdrive: 0;
+
+  /* Judgement furniture. Arcade rule: judgement text is short, all-caps and
+     *punched in* with a scale-pop, never faded. These are the colours of that
+     text and of the hit line it appears over, kept distinct from the grade
+     colours so the lane and the judgement can be tuned separately. */
+  --judge-line: var(--neon-cyan);
+  --judge-perfect: var(--grade-perfect);
+  --judge-great: var(--grade-great);
+  --judge-good: var(--grade-good);
+  --judge-miss: var(--grade-miss);
+  --judge-pop-ms: 120ms;
+
+  /* Battle. The boss bar drains toward `--boss-hp-drain`, which trails the
+     filled colour so a hit reads as a visible chunk coming off rather than a
+     number changing. */
+  --boss-hp: var(--neon-magenta);
+  --boss-hp-drain: #6a1043;
+  --boss-hp-track: var(--bg-inset);
+
+  /* Phase state. A battle phase is pending, live, or held — never "failed".
+     `--phase-held` is deliberately the neutral amber of unfinished business,
+     not the red of an error: unspent boss HP is a progress fact. */
+  --phase-pending: var(--text-faint);
+  --phase-live: var(--neon-cyan);
+  --phase-cleared: var(--neon-lime);
+  --phase-held: var(--neon-amber);
+
+  /* Workshop. A practice surface, not a scored drill: cooler and quieter than
+     the drill screen on purpose, so the absence of stakes is legible before the
+     player reads a word of copy. */
+  --workshop-surface: #0c1020;
+  --workshop-accent: var(--neon-violet);
+  --workshop-loop: var(--neon-cyan);
+  --workshop-nudge: var(--neon-amber);
 }
 
 * {
