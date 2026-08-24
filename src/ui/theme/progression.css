@@ -74,8 +74,14 @@
   gap: var(--sp-3);
 }
 
-/* A node. The left border carries the state colour, so the column can be read
-   at a glance without reading a single word. */
+/*
+ * A node.
+ *
+ * The left border carries the state colour, so a branch can be read at a glance
+ * without reading a single word. Cut on the bottom-right only: a single
+ * chamfered corner gives the node an orientation, and orientation is most of
+ * what separates "designed hardware" from "div with a radius".
+ */
 .tree-node {
   position: relative;
   display: flex;
@@ -84,16 +90,41 @@
   padding: var(--sp-3);
   border: 1px solid var(--line-subtle);
   border-left: 3px solid var(--text-faint);
-  border-radius: var(--radius-md);
-  background: var(--bg-panel-raised);
+  border-radius: 0;
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-md)),
+    calc(100% - var(--chamfer-md)) 100%,
+    0 100%
+  );
+  background: linear-gradient(180deg, var(--bg-panel-raised), var(--bg-panel));
 }
 
 .tree-node-unlocked {
   border-left-color: var(--ok);
 }
 
+/*
+ * Available: the one state that moves.
+ *
+ * State is communicated by motion — a locked node is dim *and still*, an open
+ * node is lit and still, and the node the player could open right now breathes.
+ * That is the whole navigational job of this screen done without a word of copy.
+ */
 .tree-node-available {
   border-left-color: var(--warn);
+  animation: node-available 3.4s ease-in-out infinite;
+}
+
+@keyframes node-available {
+  0%,
+  100% {
+    box-shadow: inset 3px 0 0 rgb(var(--neon-amber-rgb) / 0);
+  }
+  50% {
+    box-shadow: inset 3px 0 12px rgb(var(--neon-amber-rgb) / 0.22);
+  }
 }
 
 .tree-node-locked {
@@ -118,13 +149,20 @@
 }
 
 .tree-node-state {
-  font-family: var(--font-mono);
+  font-family: var(--font-display);
+  font-weight: 600;
   font-size: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
-  padding: 1px var(--sp-2);
+  letter-spacing: 0.14em;
+  padding: 2px var(--sp-2);
   border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
   white-space: nowrap;
 }
 
@@ -182,8 +220,8 @@
   font-size: 12px;
   line-height: 1.4;
   color: var(--text-normal);
-  background: var(--bg-inset);
-  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border-radius: 0;
   border-left: 2px solid var(--warn);
 }
 
@@ -198,13 +236,16 @@
   padding: var(--sp-2) var(--sp-4);
 }
 
+/* Dashed, because "coming later" is an honest label rather than a control. The
+   dash is what stops it reading as a button that does nothing. */
 .tree-tag {
-  font-family: var(--font-mono);
+  font-family: var(--font-display);
+  font-weight: 600;
   font-size: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.14em;
   padding: 2px var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   border: 1px dashed currentColor;
   white-space: nowrap;
 }
@@ -241,9 +282,17 @@
 .mastery-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--bg-panel);
-  padding: var(--sp-3);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-lg) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-lg)),
+    calc(100% - var(--chamfer-lg)) 100%,
+    0 100%,
+    0 var(--chamfer-lg)
+  );
+  background: linear-gradient(180deg, var(--bg-panel), var(--bg-deep));
+  padding: var(--sp-4);
 }
 
 .mastery-table {
@@ -305,6 +354,14 @@
   padding: 0;
 }
 
+/*
+ * A cell is a hard square slot, not a rounded chip.
+ *
+ * `clip-path: none` is deliberate and load-bearing here: cells inherit the
+ * global button chamfer, and a 6px cut on a 26px square eats a quarter of it.
+ * At this size the shape *is* the grid, so the cut is dropped rather than
+ * scaled — the only place in the app where that is the right answer.
+ */
 .mastery-cell-button,
 .mastery-cell-inner {
   display: grid;
@@ -312,10 +369,13 @@
   width: 26px;
   height: 26px;
   padding: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
+  clip-path: none;
   border: 1px solid var(--line-subtle);
-  background: var(--bg-inset);
+  background: var(--bg-well);
   color: var(--text-faint);
+  font-family: var(--font-display);
+  font-weight: 700;
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
@@ -331,7 +391,7 @@
 
 .mastery-cell-button:hover {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 10px rgba(34, 231, 255, 0.4);
+  box-shadow: 0 0 10px rgb(var(--neon-cyan-rgb) / 0.4);
 }
 
 .tier-bronze .mastery-cell-button {
@@ -350,7 +410,7 @@
   color: var(--tier-gold);
   border-color: var(--tier-gold);
   background: color-mix(in srgb, var(--tier-gold) 22%, var(--bg-inset));
-  box-shadow: 0 0 10px rgba(255, 210, 74, 0.45);
+  box-shadow: 0 0 10px rgb(var(--tier-gold-rgb) / 0.45);
 }
 
 /* Incomplete cells glow faintly (plan §6): the glow is an invitation, so a gold
@@ -362,10 +422,10 @@
 @keyframes mastery-glow {
   0%,
   100% {
-    box-shadow: 0 0 0 rgba(34, 231, 255, 0);
+    box-shadow: 0 0 0 rgb(var(--neon-cyan-rgb) / 0);
   }
   50% {
-    box-shadow: 0 0 9px rgba(34, 231, 255, 0.3);
+    box-shadow: 0 0 9px rgb(var(--neon-cyan-rgb) / 0.3);
   }
 }
 
@@ -425,8 +485,7 @@
   background: var(--tier-gold);
 }
 
-/* Home screen entry points. Minimal and additive: two buttons in the header. */
-.home-nav {
-  display: flex;
-  gap: var(--sp-2);
-}
+/* `.home-nav` used to live here, appended when the skill tree first needed an
+   entry point. It has moved to `components.css` alongside the rest of Home,
+   because it is Home's chrome and not the progression screens' — leaving it here
+   meant the mode rail's appearance depended on which stylesheet loaded last. */

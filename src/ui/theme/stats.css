@@ -49,52 +49,99 @@
 
 /* Headline figures ---------------------------------------------------------- */
 
+/*
+ * The figure strip.
+ *
+ * Six readouts in one continuous rail rather than six separate cards in a grid.
+ * A row of identical bordered boxes is the exact "cards in a grid" tell; a
+ * single rail divided by hairlines is a cabinet readout panel, and it is also
+ * simply easier to scan.
+ */
 .stats-figures {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: var(--sp-3);
+  gap: 0;
+  border: 1px solid var(--line-subtle);
+  background: linear-gradient(180deg, var(--bg-panel), var(--bg-deep));
+  clip-path: polygon(
+    var(--chamfer-md) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-md)),
+    calc(100% - var(--chamfer-md)) 100%,
+    0 100%,
+    0 var(--chamfer-md)
+  );
 }
 
+/* Overrides `.panel`, which the markup also carries: inside the rail these are
+   compartments, not plates of their own. */
 .stats-figure {
   padding: var(--sp-3) var(--sp-4);
   display: flex;
   flex-direction: column;
   gap: var(--sp-1);
+  background: none;
+  border: none;
+  border-right: 1px solid var(--line-subtle);
+  clip-path: none;
+  box-shadow: none;
+}
+
+.stats-figure:last-child {
+  border-right: none;
 }
 
 .stats-figure-value {
-  font-size: 24px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--numeral-sm);
   color: var(--text-bright);
   line-height: 1.1;
 }
 
 .stats-figure-label {
-  font-size: 11px;
+  font-family: var(--font-display);
+  font-size: 10px;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--track-label);
 }
 
 /* Small filter chips -------------------------------------------------------- */
 
 .stats-toggle-group {
   display: flex;
-  gap: var(--sp-2);
+  gap: 0;
   flex-wrap: wrap;
+  border: 1px solid var(--line-subtle);
 }
 
+/* A hard segmented control, the way a cabinet does a mode switch: no gaps, no
+   radii, the active segment lit rather than merely tinted. */
 .chip {
   padding: var(--sp-1) var(--sp-3);
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  border-radius: var(--radius-sm);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  border: none;
+  border-right: 1px solid var(--line-subtle);
+  border-radius: 0;
+  clip-path: none;
   background: var(--bg-inset);
   color: var(--text-dim);
+}
+
+.stats-toggle-group .chip:last-child {
+  border-right: none;
 }
 
 .chip-active {
   color: var(--bg-void);
   background: var(--accent-primary);
-  border-color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.chip-active:hover:not(:disabled) {
+  color: var(--bg-void);
 }
 
 /* Calendar heatmap ---------------------------------------------------------- */
@@ -136,20 +183,20 @@
 
 .heatmap-cell.heat-1,
 .heatmap-swatch.heat-1 {
-  fill: rgba(34, 231, 255, 0.28);
-  background: rgba(34, 231, 255, 0.28);
+  fill: rgb(var(--neon-cyan-rgb) / 0.28);
+  background: rgb(var(--neon-cyan-rgb) / 0.28);
 }
 
 .heatmap-cell.heat-2,
 .heatmap-swatch.heat-2 {
-  fill: rgba(34, 231, 255, 0.5);
-  background: rgba(34, 231, 255, 0.5);
+  fill: rgb(var(--neon-cyan-rgb) / 0.5);
+  background: rgb(var(--neon-cyan-rgb) / 0.5);
 }
 
 .heatmap-cell.heat-3,
 .heatmap-swatch.heat-3 {
-  fill: rgba(34, 231, 255, 0.74);
-  background: rgba(34, 231, 255, 0.74);
+  fill: rgb(var(--neon-cyan-rgb) / 0.74);
+  background: rgb(var(--neon-cyan-rgb) / 0.74);
 }
 
 .heatmap-cell.heat-4,
@@ -208,7 +255,7 @@
 }
 
 .sparkline-area {
-  fill: rgba(34, 231, 255, 0.14);
+  fill: rgb(var(--neon-cyan-rgb) / 0.14);
   stroke: none;
 }
 
@@ -320,18 +367,27 @@
   gap: var(--sp-2);
 }
 
+/* Square-ended and segmented, matching the gauges on the results plate and the
+   XP bar — one bar language across the app rather than three. */
 .key-bar-track {
   flex: 1;
-  height: 8px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-inset);
+  height: 9px;
+  border-radius: 0;
+  border: 1px solid var(--line-subtle);
+  background: var(--bg-well);
   overflow: hidden;
 }
 
 .key-bar-fill {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, var(--neon-violet), var(--accent-primary));
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgb(var(--void-rgb) / 0) 0 5px,
+      rgb(var(--void-rgb) / 0.5) 5px 7px
+    ),
+    linear-gradient(90deg, var(--neon-violet), var(--accent-primary));
 }
 
 .key-bar-value {

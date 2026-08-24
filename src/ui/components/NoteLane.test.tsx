@@ -156,6 +156,121 @@ describe('NoteLane without a ghost', () => {
   });
 });
 
+/**
+ * The well, and why these are worth pinning.
+ *
+ * The lane is a canvas, so nothing here can assert that it *looks* right — that
+ * is what the screenshots are for. What the recording context can prove is the
+ * two things a restyle of the playfield would break silently: that the static
+ * furniture still gets drawn when there is nothing to play, and that the
+ * escalation is actually wired to the combo rather than being a token nobody
+ * reads.
+ */
+describe('the playfield well', () => {
+  it('draws its furniture before any note is in the window', () => {
+    // At time zero the count-off has not finished, so there is nothing to play.
+    // The well is still a well: key columns, grid, judgement line, brackets.
+    render(<NoteLane timeline={timeline} elapsedMs={() => 0} resolved={noResolved} active />);
+    expect(calls.filter((c) => c.op === 'stroke').length).toBeGreaterThan(0);
+    // And still no note blocks, which the existing case above also pins.
+    expect(calls.filter((c) => c.op === 'fill')).toHaveLength(0);
+  });
+
+  it('escalates what it draws as the combo climbs', () => {
+    /*
+     * The judgement line's bloom is scaled by `comboIntensity`, so a lane at a
+     * high combo genuinely paints differently from a cold one. Asserted through
+     * `shadowBlur` because that is the property carrying it — a test that only
+     * checked the call *count* would pass against a lane that ignored the combo
+     * entirely.
+     */
+    const blurs: number[] = [];
+
+    for (const combo of [0, 100]) {
+      calls = [];
+      const context = makeRecordingContext();
+      const seen: number[] = [];
+      // Sample the blur at each stroke, since the value is mutated between them.
+      Object.defineProperty(context, 'shadowBlur', {
+        get: () => seen.at(-1) ?? 0,
+        set: (value: number) => {
+          seen.push(value);
+        },
+      });
+      vi.spyOn(window.HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+        () => context
+      );
+
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => timeline.firstNoteMs}
+          resolved={noResolved}
+          active
+          combo={combo}
+        />
+      );
+
+      blurs.push(Math.max(...seen, 0));
+      cleanup();
+    }
+
+    expect(blurs[1]).toBeGreaterThan(blurs[0] ?? 0);
+  });
+
+  it('treats a missing combo as a calm lane rather than a broken one', () => {
+    // The prop is optional so a caller with no notion of a combo — a preview, a
+    // test — gets a lane that draws, not one that throws on `undefined`.
+    expect(() =>
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => timeline.firstNoteMs}
+          resolved={noResolved}
+          active
+        />
+      )
+    ).not.toThrow();
+  });
+
+  it('sparks a resolved note once, not once per frame', () => {
+    /*
+     * The pool is fixed and capped, and the guard against re-emitting is a set
+     * of note indices owned by the draw loop. Without it every frame would emit
+     * a fresh burst for every already-resolved note, the pool would saturate
+     * instantly, and the allocation-free design would be pointless.
+     *
+     * Two frames of the same resolved state must therefore not keep growing the
+     * work. Frames are driven manually here rather than by the one-shot stub.
+     */
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+
+    const resolved = new Map<number, TimingGrade>([[0, 'perfect']]);
+    render(
+      <NoteLane
+        timeline={timeline}
+        elapsedMs={() => timeline.firstNoteMs}
+        resolved={resolved}
+        active
+      />
+    );
+
+    frames.shift()?.(0);
+    const first = calls.length;
+    calls = [];
+    frames.shift()?.(16);
+    const second = calls.length;
+
+    // The second frame draws the same scene plus decaying sparks, never a
+    // second burst — so it cannot cost dramatically more than the first.
+    expect(second).toBeLessThanOrEqual(first * 1.5);
+  });
+});
+
 describe('NoteLane with a ghost', () => {
   it('renders without throwing', () => {
     expect(() =>
