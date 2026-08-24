@@ -1,0 +1,515 @@
+/*
+ * Workshop — the practice room.
+ *
+ * Consumes tokens only. Every colour here resolves to a custom property from
+ * `theme.css`, which this file never edits: unlockable visual themes are a
+ * shipped feature, and a hardcoded hex is a surface that will not reskin.
+ *
+ * The room is deliberately *cooler and quieter* than the drill screen. That is a
+ * design decision carrying information rather than a mood: the drill screen is
+ * where something is at stake, and the Workshop is where nothing is. The player
+ * should be able to tell which one they are looking at before reading a word —
+ * so the arcade furniture is dimmer, the judgement line is calmer, and the
+ * violet `--workshop-accent` replaces the drill's cyan urgency.
+ *
+ * Arcade rules still apply where they matter: numbers are large, tabular and
+ * permanently on screen; panels are chamfered plates rather than uniform rounded
+ * cards; nothing per-frame animates anything but `transform` and `opacity`.
+ */
+
+.workshop-screen {
+  /* Local surface tint, so the room reads as a different place in the building
+     without a second background layer competing with `.bg-grid`. */
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--workshop-surface) 88%, transparent), transparent 42%);
+  gap: var(--sp-4);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Header                                                                     */
+/* -------------------------------------------------------------------------- */
+
+.workshop-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-5);
+}
+
+.workshop-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.workshop-eyebrow {
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--workshop-accent);
+}
+
+/* The no-stakes badge. Angled on one corner only — designed hardware, not a
+   uniform-radius card. */
+.workshop-stakes {
+  align-self: flex-start;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-subtle);
+  border-left: 2px solid var(--workshop-accent);
+  padding: var(--sp-2) var(--sp-4);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Room shelf                                                                 */
+/* -------------------------------------------------------------------------- */
+
+.workshop-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.workshop-chip {
+  font-size: 13px;
+  padding: var(--sp-2) var(--sp-4);
+  background: transparent;
+  border: 1px solid var(--line-subtle);
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+}
+
+.workshop-chip[aria-pressed='true'] {
+  color: var(--bg-void);
+  background: var(--workshop-accent);
+  border-color: var(--workshop-accent);
+}
+
+.workshop-shelf {
+  display: grid;
+  /* Deliberately not an even 3-column grid: rooms are cards of differing
+     importance and the shelf should not read as a spreadsheet. */
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  gap: var(--sp-3);
+  overflow-y: auto;
+  padding-bottom: var(--sp-2);
+}
+
+.workshop-room-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+  padding: var(--sp-4);
+  background: var(--bg-panel);
+  border: 1px solid var(--line-subtle);
+  border-radius: 0;
+  /* One cut corner, three sharp. Four identical radii is the tell. */
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--chamfer-md)) 0,
+    100% var(--chamfer-md),
+    100% 100%,
+    0 100%
+  );
+}
+
+.workshop-room-card:hover:not(:disabled) {
+  border-color: var(--workshop-accent);
+  box-shadow: none;
+}
+
+.workshop-room-card.is-open {
+  border-color: var(--workshop-accent);
+  background: var(--bg-panel-raised);
+}
+
+/* A hairline of colour down the leading edge, keyed to the room kind. Reads as
+   a machined label on a rack rather than as a coloured card. */
+.workshop-room-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--room-accent, var(--workshop-accent));
+}
+
+.workshop-room-card .room-kind {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--room-accent, var(--workshop-accent));
+}
+
+.workshop-room-card .room-name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.workshop-room-card .room-summary {
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+/* -------------------------------------------------------------------------- */
+/* The open room                                                              */
+/* -------------------------------------------------------------------------- */
+
+.workshop-stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: var(--sp-5);
+  min-height: 0;
+}
+
+.workshop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-width: 0;
+}
+
+.workshop-lane-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+}
+
+.workshop-lane-frame {
+  position: relative;
+  flex: 1;
+  min-height: 220px;
+  border: 1px solid var(--line-subtle);
+  background: linear-gradient(180deg, var(--bg-inset), var(--bg-deep));
+  overflow: hidden;
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--chamfer-lg)) 0,
+    100% var(--chamfer-lg),
+    100% 100%,
+    var(--chamfer-lg) 100%,
+    0 calc(100% - var(--chamfer-lg))
+  );
+}
+
+.workshop-lane-frame .note-lane {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Tempo                                                                      */
+/* -------------------------------------------------------------------------- */
+
+.workshop-tempo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.tempo-readout {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+/* Arcade rule: the number the player is steering by is enormous and tabular. */
+.tempo-value {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  font-size: 58px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-bright);
+}
+
+.tempo-unit {
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.tempo-controls {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.tempo-step {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 1;
+  padding: var(--sp-2) var(--sp-4);
+  min-width: 48px;
+  border-radius: 0;
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-sm)),
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%,
+    0 var(--chamfer-sm)
+  );
+}
+
+/*
+ * The tempo slider.
+ *
+ * Styled from the metal up rather than left to `accent-color`, which only tints
+ * the native control and leaves a white track, an Arial-metric thumb and a
+ * rounded platform look — a browser default sitting in the middle of an arcade
+ * panel, which is the single loudest "this is a web app" tell on the screen.
+ *
+ * Chromium only (this ships as an Electron app), so the `-webkit-` track and
+ * thumb pseudo-elements are the whole job and no cross-browser duplication is
+ * warranted.
+ */
+.tempo-slider {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tempo-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  background: linear-gradient(90deg, var(--workshop-loop), var(--workshop-nudge));
+  border: 1px solid var(--line-strong);
+}
+
+/* A hard-edged machined slug, not a pill. */
+.tempo-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 22px;
+  margin-top: -9px;
+  background: var(--text-bright);
+  border: 1px solid var(--bg-void);
+  clip-path: polygon(0 0, 100% 0, 100% 76%, 50% 100%, 0 76%);
+}
+
+.tempo-slider:focus-visible::-webkit-slider-thumb {
+  background: var(--workshop-accent);
+}
+
+/* -------------------------------------------------------------------------- */
+/* The nudge                                                                  */
+/* -------------------------------------------------------------------------- */
+
+.workshop-nudge {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-subtle);
+  border-top: 2px solid var(--workshop-nudge);
+  clip-path: polygon(
+    0 0,
+    100% 0,
+    100% 100%,
+    var(--chamfer-md) 100%,
+    0 calc(100% - var(--chamfer-md))
+  );
+}
+
+.workshop-nudge .nudge-label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--workshop-nudge);
+}
+
+.workshop-nudge .nudge-message {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-normal);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pass history                                                               */
+/* -------------------------------------------------------------------------- */
+
+.workshop-passes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.passes-figures {
+  display: flex;
+  gap: var(--sp-5);
+}
+
+.passes-figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.passes-figure .figure-value {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--workshop-loop);
+}
+
+.passes-figure .figure-label {
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* The trend strip: one bar per pass, height mapped to composite. Bars are
+   `transform: scaleY` so a new pass costs no layout. */
+.passes-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 46px;
+  padding: var(--sp-1);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-subtle);
+}
+
+.pass-bar {
+  flex: 1;
+  min-width: 3px;
+  transform-origin: bottom;
+  background: var(--workshop-loop);
+  opacity: 0.75;
+}
+
+.pass-bar.pass-clean {
+  background: var(--judge-perfect);
+  opacity: 1;
+}
+
+.pass-bar.pass-shaky {
+  /* Amber, never red. A shaky pass in a room with nothing at stake is
+     information, not an error. */
+  background: var(--workshop-nudge);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Prompts                                                                    */
+/* -------------------------------------------------------------------------- */
+
+/* Chord symbols and letter names only. There is no staff notation in this app,
+   and there is none here. */
+.workshop-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.workshop-prompt {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-bright);
+  background: var(--bg-panel);
+  border: 1px solid var(--line-subtle);
+  padding: var(--sp-2) var(--sp-3);
+  clip-path: polygon(
+    var(--chamfer-sm) 0,
+    100% 0,
+    calc(100% - var(--chamfer-sm)) 100%,
+    0 100%
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Transport                                                                  */
+/* -------------------------------------------------------------------------- */
+
+.workshop-transport {
+  display: flex;
+  gap: var(--sp-3);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.workshop-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg-void) 80%, transparent);
+  text-align: center;
+  padding: var(--sp-5);
+}
+
+.workshop-overlay .overlay-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  align-items: center;
+  max-width: 420px;
+}
+
+/* Idle is not static: the primary action breathes so the room never reads as a
+   mockup. Compositor-only, and stilled entirely under reduced-motion by the
+   global rule in theme.css. */
+.workshop-overlay .primary {
+  animation: workshop-breathe 2.6s ease-in-out infinite;
+}
+
+@keyframes workshop-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+.workshop-empty {
+  color: var(--text-dim);
+  padding: var(--sp-6);
+  text-align: center;
+}
