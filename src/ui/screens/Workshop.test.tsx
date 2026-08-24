@@ -49,7 +49,7 @@ describe('Workshop', () => {
     // must not promise what the data layer is forbidden to deliver.
     render(<Workshop onBack={vi.fn()} />);
 
-    const text = document.body.textContent ?? '';
+    const text = document.body.textContent;
     expect(text).not.toMatch(/personal best/i);
     expect(text).not.toMatch(/\bstar\b/i);
   });
@@ -59,7 +59,7 @@ describe('Workshop', () => {
     // tooltip, for the whole app.
     render(<Workshop onBack={vi.fn()} />);
 
-    const text = document.body.textContent ?? '';
+    const text = document.body.textContent;
     expect(text).not.toMatch(/\b(stave|staff|treble|bass clef|clef|sheet music)\b/i);
   });
 });

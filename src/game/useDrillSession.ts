@@ -799,7 +799,7 @@ export function useDrillSession(
     finishTimerRef.current = setTimeout(() => {
       void finish();
     }, Math.max(0, totalMs));
-  }, [services, instance, profile.settings, finish, changePhase]);
+  }, [services, instance, profile.settings, finish, changePhase, countsAttempts]);
 
   /**
    * Stops everything and clears the attempt state.

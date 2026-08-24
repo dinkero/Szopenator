@@ -47,7 +47,7 @@ describe('Battle', () => {
   it('never uses defeat vocabulary', () => {
     render(<Battle onBack={vi.fn()} />);
 
-    expect(document.body.textContent ?? '').not.toMatch(SHAMING);
+    expect(document.body.textContent).not.toMatch(SHAMING);
   });
 
   it('says plainly that damage banks whatever the outcome', () => {
@@ -66,7 +66,7 @@ describe('Battle', () => {
     // no-lose design rests on.
     render(<Battle onBack={vi.fn()} />);
 
-    const text = document.body.textContent ?? '';
+    const text = document.body.textContent;
     expect(text).not.toMatch(/personal best/i);
     expect(text).not.toMatch(/\bstreak\b/i);
   });
@@ -74,7 +74,7 @@ describe('Battle', () => {
   it('uses no staff-notation vocabulary', () => {
     render(<Battle onBack={vi.fn()} />);
 
-    const text = document.body.textContent ?? '';
+    const text = document.body.textContent;
     expect(text).not.toMatch(/\b(stave|staff|treble|bass clef|clef|sheet music)\b/i);
   });
 
@@ -84,6 +84,6 @@ describe('Battle', () => {
     // phase names chords.
     render(<Battle onBack={vi.fn()} />);
 
-    expect(document.body.textContent ?? '').not.toMatch(/\bH\b/);
+    expect(document.body.textContent).not.toMatch(/\bH\b/);
   });
 });

@@ -14,6 +14,10 @@ export default defineConfig([
     'node_modules/**',
     '.kilo/**',
     'coverage/**',
+    // Screenshot tooling: a Python venv that ships its own bundled JavaScript.
+    // It is not our source, it is not in either tsconfig, and linting it buries
+    // real findings under thousands of vendored errors.
+    '.venv-playwright/**',
     // Config files are plain JS/ESM and are not members of either tsconfig
     // project, so type-aware rules cannot resolve types for them.
     '*.config.js',
