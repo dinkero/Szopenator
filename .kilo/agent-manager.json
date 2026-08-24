@@ -1,77 +1,65 @@
 {
   "worktrees": {
-    "wt-1786977686884-2": {
-      "branch": "fix-daily-streak",
-      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/phase2-skill-tree",
+    "wt-1787603310828-1": {
+      "branch": "workshop-practice-room",
+      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/workshop-practice-room",
       "parentBranch": "main",
-      "createdAt": "2026-08-17T14:41:26.884Z",
+      "createdAt": "2026-08-24T20:28:30.828Z",
       "remote": "origin",
-      "label": "skill tree mastery",
-      "branchOwned": true,
-      "originalBranch": "phase2-skill-tree"
+      "label": "a1 workshop",
+      "branchOwned": true
     },
-    "wt-1786977688666-3": {
-      "branch": "fix-chunk-drills",
-      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/phase2-stats",
+    "wt-1787603312826-2": {
+      "branch": "battle-boss-phases",
+      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/battle-boss-phases",
       "parentBranch": "main",
-      "createdAt": "2026-08-17T14:41:28.666Z",
+      "createdAt": "2026-08-24T20:28:32.826Z",
       "remote": "origin",
-      "label": "stats history",
-      "branchOwned": true,
-      "originalBranch": "phase2-stats"
+      "label": "a2 battle",
+      "branchOwned": true
     },
-    "wt-1786977690643-4": {
-      "branch": "fix-tempo-backoff",
-      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/phase2-ghost-replay",
+    "wt-1787603314492-3": {
+      "branch": "visual-overhaul-arcade",
+      "path": "/Users/a.dorosz/Szopenator/.kilo/worktrees/visual-overhaul-arcade",
       "parentBranch": "main",
-      "createdAt": "2026-08-17T14:41:30.643Z",
+      "createdAt": "2026-08-24T20:28:34.492Z",
       "remote": "origin",
-      "label": "ghost replay",
-      "branchOwned": true,
-      "originalBranch": "phase2-ghost-replay"
+      "label": "a3 visual",
+      "branchOwned": true
     }
   },
   "sessions": {
-    "ses_feed0ccc7ffevvcOkuTy44WPpS": {
-      "worktreeId": "wt-1786977690643-4",
-      "createdAt": "2026-08-17T19:25:01.117Z"
+    "ses_fca8a23c4ffebhxc4uDSVc09ju": {
+      "worktreeId": "wt-1787603310828-1",
+      "createdAt": "2026-08-24T20:28:31.683Z"
     },
-    "ses_feed059b9ffe9BIvY6hk8vEuU7": {
-      "worktreeId": "wt-1786977688666-3",
-      "createdAt": "2026-08-17T19:25:30.570Z"
+    "ses_fca8a1d76ffel2JpKsQCJyRpCw": {
+      "worktreeId": "wt-1787603312826-2",
+      "createdAt": "2026-08-24T20:28:33.309Z"
     },
-    "ses_feed03069ffe844EGUJoh3GBBW": {
-      "worktreeId": "wt-1786977686884-2",
-      "createdAt": "2026-08-17T19:25:41.146Z"
+    "ses_fca8a149effeeutBICsqMf0KV8": {
+      "worktreeId": "wt-1787603314492-3",
+      "createdAt": "2026-08-24T20:28:35.571Z"
     },
-    "ses_fcadbeb7effeWdcypmirv5rzLk": {
+    "ses_fca23662fffeyOE7V5NEQW4aN5": {
       "worktreeId": null,
-      "createdAt": "2026-08-24T18:59:12.150Z"
+      "createdAt": "2026-08-24T22:20:44.894Z"
     },
-    "ses_fcab5cbafffeDPte8fqyJmU32C": {
+    "ses_fca1c27d6ffeSACvowHaPRCLrs": {
       "worktreeId": null,
-      "createdAt": "2026-08-24T19:40:50.665Z"
+      "createdAt": "2026-08-24T22:28:39.610Z"
     }
   },
   "tabOrder": {
-    "wt-1786977690643-4": [
-      "ses_feed0ccc7ffevvcOkuTy44WPpS"
-    ],
-    "wt-1786977688666-3": [
-      "ses_feed059b9ffe9BIvY6hk8vEuU7"
-    ],
-    "wt-1786977686884-2": [
-      "ses_feed03069ffe844EGUJoh3GBBW"
-    ],
     "local": [
-      "ses_fcadbeb7effeWdcypmirv5rzLk",
-      "ses_fcab5cbafffeDPte8fqyJmU32C"
+      "ses_fca23662fffeyOE7V5NEQW4aN5",
+      "ses_fca1c27d6ffeSACvowHaPRCLrs"
     ]
   },
   "worktreeOrder": [
-    "wt-1786977686884-2",
-    "wt-1786977688666-3",
-    "wt-1786977690643-4"
+    "wt-1787603310828-1",
+    "wt-1787603312826-2",
+    "wt-1787603314492-3"
   ],
   "sessionsCollapsed": true
 }

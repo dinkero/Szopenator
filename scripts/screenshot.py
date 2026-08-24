@@ -23,6 +23,16 @@ Usage:
     .venv-playwright/bin/python scripts/screenshot.py --out screenshots/before
     .venv-playwright/bin/python scripts/screenshot.py --only home --out screenshots/after
 
+Taking the picture is only half of the rule; the other half is looking at it, which
+an agent with no image input cannot do unaided. The `vision` skill covers that:
+
+    python3 ~/.config/kilo/skill/vision/see.py screenshots/before/home.png --prompt ui
+    python3 ~/.config/kilo/skill/vision/see.py \
+        screenshots/before/home.png screenshots/after/home.png --prompt compare
+
+Note that the DOM is the better authority for anything measurable — whether an
+element is clipped or overlapping is a `boundingBox()` question, not a visual one.
+
 Screens are reached by clicking the same buttons a player clicks, by accessible
 name. That is deliberate: a navigation path that no longer works is itself
 something worth finding out about, and it keeps this file from growing a private
