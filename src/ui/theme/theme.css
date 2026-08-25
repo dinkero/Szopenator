@@ -139,6 +139,26 @@
   --tier-gold: #ffd24a;
 
   /*
+   * The note highway.
+   *
+   * The lane is drawn in perspective, which needs two colours the flat piano
+   * roll did not: the lit rails running down the outer edges of the road, and
+   * the dim bar at the far end that material enters out of.
+   *
+   * The rails alias the judgement line rather than carrying their own value.
+   * They are the same piece of machinery seen at a different distance, and a
+   * theme that recolours the line the player aims at but leaves the rails behind
+   * would pull the road apart. `--lane-recess` likewise aliases the well: the
+   * black-key channels are the floor showing through, not a separate material.
+   */
+  --lane-rail: var(--judge-line);
+  --lane-recess: var(--bg-well);
+
+  /* The vanishing edge. Cool and desaturated, because it is the far end of the
+     aerial-perspective ramp — the colour everything on the road fades towards. */
+  --lane-horizon: #5f6ea8;
+
+  /*
    * The 88-key diagram.
    *
    * These exist because `components.css` hardcoded nine opaque hex values for

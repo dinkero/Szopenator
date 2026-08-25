@@ -78,14 +78,20 @@
 /*
  * The playfield well.
  *
- * A hard-edged vertical shaft cut into the cabinet face — the single most
- * important piece of geometry in the app. Deliberately squared off rather than
- * rounded, deliberately blacker than every surface around it, and deliberately
- * inset-shadowed at the top so the notes read as descending *out of* something
- * rather than as appearing at a boundary.
+ * A hard-edged aperture cut into the cabinet face, looking down a receding
+ * road — the single most important piece of geometry in the app. Deliberately
+ * squared off rather than rounded and deliberately blacker than every surface
+ * around it.
  *
  * `--chamfer-sm` rather than `md`: the well is machined tighter than the panels
  * around it, which is what makes it read as the precision part.
+ *
+ * The background is the *sky* the road is drawn against, so it is graded darkest
+ * at the horizon and warmed slightly towards the near edge. This is the cheap
+ * half of the depth cue and it does real work: the canvas paints the road, but
+ * the sense that the road is receding *into* somewhere comes from the frame
+ * beneath it having its own vertical ramp. A radial pool of accent sits at the
+ * vanishing point so the top of the road glows rather than simply stopping.
  */
 .lane-frame {
   position: relative;
@@ -102,10 +108,14 @@
     0 var(--chamfer-sm)
   );
   background:
-    linear-gradient(180deg, rgb(var(--neon-cyan-rgb) / 0.05), transparent 22%),
-    linear-gradient(180deg, var(--bg-well), var(--bg-inset));
+    radial-gradient(
+      ellipse 46% 34% at 50% 6%,
+      rgb(var(--neon-cyan-rgb) / 0.13),
+      transparent 72%
+    ),
+    linear-gradient(180deg, var(--bg-void) 0%, var(--bg-well) 34%, var(--bg-inset) 100%);
   box-shadow:
-    inset 0 18px 34px rgb(var(--void-rgb) / 0.95),
+    inset 0 22px 46px rgb(var(--void-rgb) / 0.95),
     inset 0 0 0 1px rgb(var(--neon-cyan-rgb) / 0.07);
   overflow: hidden;
 }

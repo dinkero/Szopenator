@@ -10,6 +10,9 @@
  * boundary between two whites — on a real piano they sit off-centre, and a
  * player looking between the screen and the keys needs the picture to match the
  * instrument.
+ *
+ * That geometry lives in `keyLayout`, shared with the note highway above, so the
+ * block and the key it lands on cannot drift apart.
  */
 
 import { useMemo } from 'react';
@@ -23,19 +26,7 @@ import {
   type MidiNote,
   type Spelling,
 } from '../../core/theory/pitch';
-
-/**
- * Horizontal offset of each black key within its white-key slot, as a fraction
- * of a white key's width. Taken from real keyboard proportions: the C# sits
- * closer to C than D# does to D.
- */
-const BLACK_KEY_OFFSETS: Readonly<Record<number, number>> = {
-  1: 0.62, // C#
-  3: 0.78, // D#
-  6: 0.6, // F#
-  8: 0.72, // G#
-  10: 0.84, // A#
-};
+import { countWhiteKeys, hasWhiteAnchor, keySpan } from './keyLayout';
 
 export interface KeyboardProps {
   /** Lowest note drawn. Defaults to the full 88-key range. */
@@ -75,35 +66,20 @@ function layout(fromNote: MidiNote, toNote: MidiNote): {
   keys: KeyGeometry[];
   whiteCount: number;
 } {
-  const whites: MidiNote[] = [];
-  for (let note = fromNote; note <= toNote; note += 1) {
-    if (!isBlackKey(note)) whites.push(note);
-  }
-
-  const whiteCount = Math.max(1, whites.length);
-  const whiteWidth = 100 / whiteCount;
-  const whiteIndex = new Map<MidiNote, number>();
-  whites.forEach((note, index) => whiteIndex.set(note, index));
-
+  const whiteCount = Math.max(1, countWhiteKeys(fromNote, toNote));
   const keys: KeyGeometry[] = [];
 
   for (let note = fromNote; note <= toNote; note += 1) {
-    if (!isBlackKey(note)) {
-      const index = whiteIndex.get(note) ?? 0;
-      keys.push({ note, isBlack: false, left: index * whiteWidth, width: whiteWidth });
-      continue;
-    }
+    // A black key with no white key below it inside the range has nothing to
+    // hang off, so it is omitted rather than drawn floating.
+    if (!hasWhiteAnchor(note, fromNote)) continue;
 
-    // A black key belongs to the white key below it.
-    const anchor = whiteIndex.get(note - 1);
-    if (anchor === undefined) continue;
-
-    const offset = BLACK_KEY_OFFSETS[pitchClassOf(note)] ?? 0.7;
+    const span = keySpan(note, fromNote, whiteCount);
     keys.push({
       note,
-      isBlack: true,
-      left: (anchor + offset) * whiteWidth,
-      width: whiteWidth * 0.58,
+      isBlack: isBlackKey(note),
+      left: span.left * 100,
+      width: span.width * 100,
     });
   }
 

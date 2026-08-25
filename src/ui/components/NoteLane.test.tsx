@@ -271,6 +271,146 @@ describe('the playfield well', () => {
   });
 });
 
+/**
+ * The perspective projection.
+ *
+ * The lane is a receding road rather than a flat piano roll, and that is a
+ * claim about *geometry* — which means the recording context can prove it,
+ * where a screenshot can only suggest it. A vision model asked whether these
+ * quads taper reported confidently that they did not; the coordinates say
+ * otherwise, and the coordinates are right. That disagreement is the argument
+ * for pinning it here.
+ *
+ * Each note is drawn as a four-corner quad through `moveTo`/`lineTo`, wound far
+ * edge first, so the corners are recoverable from the call log.
+ */
+describe('the perspective projection', () => {
+  /** Quads that look like a note body: four corners, non-degenerate. */
+  function quads(): { x: number; y: number }[][] {
+    const shapes: { x: number; y: number }[][] = [];
+    let current: { x: number; y: number }[] | null = null;
+
+    for (const call of calls) {
+      if (call.op === 'moveTo') {
+        current = [{ x: call.args[0] as number, y: call.args[1] as number }];
+        continue;
+      }
+      if (call.op === 'lineTo' && current !== null) {
+        current.push({ x: call.args[0] as number, y: call.args[1] as number });
+        continue;
+      }
+      if (call.op === 'closePath' && current !== null) {
+        if (current.length === 4) shapes.push(current);
+        current = null;
+      }
+    }
+    return shapes;
+  }
+
+  it('draws note quads whose far edge is narrower than their near edge', () => {
+    /*
+     * The single geometric claim that separates a road from a chart. A flat
+     * lane draws axis-aligned rectangles, where the two horizontal edges are
+     * exactly equal; under perspective the edge further from the camera must be
+     * strictly shorter, because it is further away.
+     *
+     * Asserted over the widest note available rather than all of them: a note
+     * clipped by the near plane can be short enough that the difference is
+     * below float noise, and that is not a failure.
+     */
+    render(
+      <NoteLane
+        timeline={timeline}
+        elapsedMs={() => timeline.firstNoteMs}
+        resolved={noResolved}
+        active
+      />
+    );
+
+    const tapers = quads()
+      .map((q) => {
+        const far = Math.abs((q[1]?.x ?? 0) - (q[0]?.x ?? 0));
+        const near = Math.abs((q[2]?.x ?? 0) - (q[3]?.x ?? 0));
+        return near - far;
+      })
+      .filter((d) => Number.isFinite(d));
+
+    expect(tapers.length).toBeGreaterThan(0);
+    // At least one quad tapers appreciably. Sub-pixel would mean the projection
+    // had been flattened back into a rectangle.
+    expect(Math.max(...tapers)).toBeGreaterThan(1);
+  });
+
+  it('draws nearer notes larger than more distant ones', () => {
+    /*
+     * Depth has to be carried by size, not only by position, or the road is
+     * just a trapezoid drawn behind a flat chart. Compared across two frames of
+     * the *same* note rather than between two different notes, so key width
+     * cannot confound the result.
+     */
+    const widthAt = (elapsed: number): number => {
+      calls = [];
+      render(
+        <NoteLane
+          timeline={timeline}
+          elapsedMs={() => elapsed}
+          resolved={noResolved}
+          active
+        />
+      );
+      const widths = quads().map((q) => Math.abs((q[2]?.x ?? 0) - (q[3]?.x ?? 0)));
+      cleanup();
+      return Math.max(0, ...widths);
+    };
+
+    // The first note, seen early in its approach and again as it arrives.
+    const far = widthAt(timeline.firstNoteMs - 2000);
+    const near = widthAt(timeline.firstNoteMs);
+
+    expect(far).toBeGreaterThan(0);
+    expect(near).toBeGreaterThan(far);
+  });
+
+  it('keeps the judgement line the full width of the well', () => {
+    /*
+     * `scale(0) = 1` exactly. The judgement line is the one row where the road
+     * is unprojected, which is what keeps it registered with the keyboard
+     * diagram sitting flush beneath it. If the projection ever gained a scale
+     * factor at z=0, the lane and the diagram would silently stop agreeing
+     * about which key a note lands on.
+     */
+    render(<NoteLane timeline={timeline} elapsedMs={() => 0} resolved={noResolved} active />);
+
+    // The canvas is stubbed at 900px wide; the line spans it corner to corner.
+    const spans = calls.filter(
+      (c) => c.op === 'lineTo' && c.args[0] === 900
+    );
+    expect(spans.length).toBeGreaterThan(0);
+  });
+
+  it('caps a long note so it cannot become a wall', () => {
+    /*
+     * Under perspective the near field is hugely magnified, so an uncapped
+     * quarter note drew as a slab covering half the well — hiding the road
+     * behind it and inviting the player to aim at its middle, which is a late
+     * hit. The cap is a playability constraint, not a style choice.
+     */
+    render(
+      <NoteLane
+        timeline={timeline}
+        elapsedMs={() => timeline.firstNoteMs}
+        resolved={noResolved}
+        active
+      />
+    );
+
+    // Canvas is stubbed 400px tall.
+    const heights = quads().map((q) => Math.abs((q[2]?.y ?? 0) - (q[1]?.y ?? 0)));
+    expect(heights.length).toBeGreaterThan(0);
+    expect(Math.max(...heights)).toBeLessThan(400 * 0.5);
+  });
+});
+
 describe('NoteLane with a ghost', () => {
   it('renders without throwing', () => {
     expect(() =>

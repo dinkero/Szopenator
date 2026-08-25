@@ -41,19 +41,14 @@
       "worktreeId": "wt-1787603314492-3",
       "createdAt": "2026-08-24T20:28:35.571Z"
     },
-    "ses_fca23662fffeyOE7V5NEQW4aN5": {
+    "ses_fc6db898cffexXIjBQdpYrA12H": {
       "worktreeId": null,
-      "createdAt": "2026-08-24T22:20:44.894Z"
-    },
-    "ses_fca1c27d6ffeSACvowHaPRCLrs": {
-      "worktreeId": null,
-      "createdAt": "2026-08-24T22:28:39.610Z"
+      "createdAt": "2026-08-25T13:38:06.106Z"
     }
   },
   "tabOrder": {
     "local": [
-      "ses_fca23662fffeyOE7V5NEQW4aN5",
-      "ses_fca1c27d6ffeSACvowHaPRCLrs"
+      "ses_fc6db898cffexXIjBQdpYrA12H"
     ]
   },
   "worktreeOrder": [
