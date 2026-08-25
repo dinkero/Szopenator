@@ -227,12 +227,26 @@
   gap: var(--sp-2);
 }
 
+/*
+ * Wider count and window columns.
+ *
+ * At 28px the count column could not hold three digits, so a two-digit value sat
+ * flush against the track it belonged to and a three-digit one would have
+ * collided with it outright. `ch` units rather than pixels: the figures are
+ * tabular, so the column is sized in the unit it actually contains.
+ */
 .histogram-row {
   display: grid;
-  grid-template-columns: 58px 1fr 28px 74px;
+  grid-template-columns: 58px 1fr 4ch 74px;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-3);
   font-size: 11px;
+}
+
+/* Right-aligned so the counts form a column rather than a ragged edge. */
+.histogram-row > :nth-child(3) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Square-ended bars. A rounded bar cap misreports the value at the low end —
@@ -300,9 +314,17 @@
     linear-gradient(90deg, var(--neon-violet), var(--neon-cyan));
 }
 
+/*
+ * The reading sits inside the meter, off the edge.
+ *
+ * At `--sp-2` the digits were jammed against the meter's right border, which
+ * makes the number look like it has overflowed its container rather than being
+ * printed in it. A full step of inset is the difference between a value in a
+ * gauge and a value falling out of one.
+ */
 .meter-value {
   position: absolute;
-  right: var(--sp-2);
+  right: var(--sp-3);
   top: 50%;
   transform: translateY(-50%);
   font-family: var(--font-display);
@@ -358,11 +380,52 @@
   gap: var(--sp-1);
 }
 
+/*
+ * Label and value, joined by a leader.
+ *
+ * These rows are `space-between` inside a full-width section, which measured as
+ * 779px of empty space between "Base" and "100" — a canyon wide enough that the
+ * eye cannot carry a row across it, so the breakdown read as two unrelated
+ * columns of text. It is a classic financial-statement problem and it has a
+ * classic answer.
+ *
+ * A dotted leader rather than narrowing the column, because the XP breakdown
+ * sits beside the histogram and shrinking it would leave a matching hole
+ * elsewhere. The leader is a `::after` on the label that grows to fill whatever
+ * space is going, so a row always reads left to right as one line.
+ */
 .xp-row {
   display: flex;
-  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-2);
   font-size: 13px;
   padding: 2px 0;
+}
+
+.xp-row > :first-child {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  /* Takes the slack, so the value stays pinned right. */
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.xp-row > :first-child::after {
+  content: '';
+  flex: 1;
+  /* A hairline of dots, aligned to the text baseline rather than the box. */
+  align-self: flex-end;
+  margin-bottom: 4px;
+  height: 0;
+  border-bottom: 1px dotted var(--line-strong);
+}
+
+.xp-row > :last-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-bright);
 }
 
 .xp-total {
