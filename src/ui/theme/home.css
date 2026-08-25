@@ -128,6 +128,26 @@
   text-shadow: 0 0 28px rgb(var(--neon-amber-rgb) / 0.55);
 }
 
+/*
+ * A zero keeps the streak's colour and loses its glow.
+ *
+ * Three positions were tried here and the middle one is right. Full amber with a
+ * 28px bloom made an empty streak the loudest thing on the screen, beating the
+ * primary call to action — the eye landed on "nothing has happened yet". Flat
+ * neutral overcorrected and read as a disabled control, and it also broke the
+ * screen's colour coding: amber means streak the way violet means level, and a
+ * white zero forces the player to read the label instead of recognising the
+ * card.
+ *
+ * Dimming the same hue keeps the coding and the legibility while removing the
+ * shout. It is unmistakably the streak number, unmistakably zero, and no longer
+ * competing with the button the player is supposed to press.
+ */
+.streak-number-zero {
+  color: color-mix(in srgb, var(--neon-amber) 62%, var(--text-dim));
+  text-shadow: none;
+}
+
 .streak-label {
   font-family: var(--font-display);
   font-weight: 600;
@@ -216,11 +236,21 @@
 
 /* Square-ended, segmented, like the meters on the results plate — the same
    gauge language in both places rather than two unrelated bar styles. */
+/*
+ * The XP track has to be visible when it is empty.
+ *
+ * `--bg-well` is the playfield black, and on a dark panel behind a hairline
+ * border the empty bar simply was not there — at level 1 with no XP the whole
+ * meter read as a thin gap rather than as a container with nothing in it. A
+ * meter the player cannot see when empty is a meter that only exists once it
+ * no longer matters.
+ */
 .xp-bar {
   height: 12px;
   border-radius: 0;
-  background: var(--bg-well);
-  border: 1px solid var(--line-subtle);
+  background: var(--bg-inset);
+  border: 1px solid var(--line-strong);
+  box-shadow: inset 0 1px 3px rgb(var(--shade-rgb) / 0.6);
   overflow: hidden;
 }
 
@@ -326,18 +356,29 @@
     calc(100% - var(--chamfer-sm)) 100%,
     0 100%
   );
-  border: 1px solid var(--line-strong);
+  /*
+   * A filled strip, not an outlined one.
+   *
+   * Outlined, the chamfered box was being read as a stray rule cutting across
+   * the card rather than as a badge attached to its label — the cut corners make
+   * the top and bottom edges look like two separate lines at this size. A fill
+   * makes it unambiguously one object.
+   */
+  border: 1px solid transparent;
+  background: var(--bg-inset);
   color: var(--text-dim);
   white-space: nowrap;
 }
 
 .tag-urgent {
   border-color: var(--warn);
+  background: rgb(var(--neon-amber-rgb) / 0.14);
   color: var(--warn);
 }
 
 .tag-done {
   border-color: var(--ok);
+  background: rgb(var(--neon-lime-rgb) / 0.12);
   color: var(--ok);
 }
 
@@ -355,7 +396,43 @@
   font-size: 26px;
 }
 
+/*
+ * Both cards push their action to the bottom edge.
+ *
+ * Kept as its own rule rather than folded into the styling below, because that
+ * is exactly the mistake this replaced: a comment inserted between
+ * `.daily-card button,` and `.quest-card button` silently handed the *primary*
+ * call to action the secondary treatment, stripping the solid cyan fill off the
+ * one button on the screen that must have it. The selector list looked like a
+ * comment header and was actually load-bearing.
+ */
 .daily-card button,
 .quest-card button {
   margin-top: auto;
+}
+
+/*
+ * A secondary action, not a disabled one.
+ *
+ * The default button is a dark plate with a hairline border, which beside the
+ * solid cyan primary on the same row reads as greyed out rather than as "also
+ * available" — reported as such in every critique of this screen. A lit left
+ * edge and a brighter label restore the affordance without competing with the
+ * daily challenge, which stays the one obvious action.
+ *
+ * Scoped to exclude `.primary`, so this can never again capture the CTA if a
+ * primary button is added to a quest card.
+ */
+.quest-card button:not(.primary) {
+  border-left: 2px solid var(--accent-primary);
+  color: var(--text-bright);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent-primary) 14%, var(--bg-panel-raised)),
+    var(--bg-panel)
+  );
+}
+
+.quest-card button:not(.primary):hover:not(:disabled) {
+  color: var(--accent-primary);
 }

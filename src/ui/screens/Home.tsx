@@ -273,8 +273,16 @@ function StreakBadge({
   return (
     <div className="streak-panel panel">
       <div className="streak-main">
+        {/*
+          A streak of zero is not an achievement to announce.
+          At full weight this was the loudest thing on the home screen — a huge
+          amber zero outshouting the cyan "start the challenge" button, so the
+          eye landed on an empty state instead of on the primary action. It
+          keeps its size, because the layout must not jump when the first day
+          lands, and loses its glow and colour until there is a streak to show.
+        */}
         <motion.div
-          className="streak-number"
+          className={current === 0 ? 'streak-number streak-number-zero' : 'streak-number'}
           initial={{ scale: 0.8, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 300, damping: 20 }}
