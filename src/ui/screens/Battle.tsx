@@ -35,6 +35,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+
 import { AnimatePresence, motion } from 'framer-motion';
 import { clampToPiano } from '../../core/theory/pitch';
 import { keyLabel } from '../../core/theory/scale';
@@ -43,6 +44,7 @@ import { getServices } from '../../game/services';
 import { BOSSES, bossFor, defaultBossEntry, type BossEntry } from '../../data/bosses';
 import { Keyboard } from '../components/Keyboard';
 import { NoteLane } from '../components/NoteLane';
+import { BossAvatar } from '../components/BossAvatar';
 import { BossHealth } from '../components/BossHealth';
 import { ComboCounter, CountOff } from '../components/Hud';
 import { MidiControls } from '../components/MidiPanel';
@@ -81,13 +83,38 @@ export function Battle({ onBack }: BattleProps): React.JSX.Element {
     return { from: clampToPiano(low - 4), to: clampToPiano(high + 4) };
   }, [boss]);
 
-  const chordNotes = useMemo(
-    () => session.demandedChord?.notes ?? [],
-    [session.demandedChord]
-  );
+  const chordNotes = useMemo(() => session.demandedChord?.notes ?? [], [session.demandedChord]);
 
   const isRunning = session.stage === 'fighting';
   const { diagnosis } = session;
+
+  /*
+   * Strike signal for the boss avatar.
+   *
+   * Purely derived — no state, no ref written during render, no effect. The
+   * avatar is handed an *identity* for the current strike and works out for
+   * itself whether it has already reacted to it, which is the only formulation
+   * that satisfies all three constraints at once: React may discard a render, so
+   * a ref written there would flinch for a hit that never committed; a
+   * `setState` in an effect is a cascading render on the frame a chord lands,
+   * which is the worst possible frame to spend; and passing the `ResolvedStrike`
+   * itself would couple a decoration to `core/battle`.
+   *
+   * A silent strike is the player playing nothing, and yields no id: the boss
+   * should be conspicuously unmoved by silence rather than flinching at it.
+   */
+  const { lastStrike } = session;
+  const strikeId =
+    lastStrike === null || lastStrike.silent
+      ? null
+      : `${session.progress.activePhaseIndex}:${lastStrike.index}`;
+
+  // Normalised against the phase's own HP rather than an absolute, so a heavy
+  // hit reads as heavy on a short phase too.
+  const strikePower =
+    lastStrike === null
+      ? 0
+      : Math.min(1, lastStrike.damage.amount / Math.max(1, (session.phase?.hp ?? 400) / 3));
 
   return (
     <div className="screen battle-screen">
@@ -125,8 +152,27 @@ export function Battle({ onBack }: BattleProps): React.JSX.Element {
       />
 
       <div className="battle-stage">
+        {/*
+          The boss, and the thing being asked of the player, in the same column.
+          Previously the screen had no boss at all and the demanded chord sat in
+          a low-contrast side panel while instructional prose held the centre —
+          which is backwards: the demand is the only thing on screen the player
+          must read *while* playing.
+        */}
         <aside className="battle-hud">
-          <ComboCounter combo={session.combo} maxCombo={session.combo} />
+          <div className="boss-portrait">
+            <BossAvatar
+              seed={boss.name}
+              heldPercent={session.heldPercent}
+              phaseIndex={session.progress.activePhaseIndex}
+              phaseCount={boss.phases.length}
+              combo={session.combo}
+              strikeId={strikeId}
+              strikePower={strikePower}
+              strikeClean={lastStrike?.damage.clean ?? true}
+              active={isRunning}
+            />
+          </div>
 
           <div className="battle-demand">
             <h3>This phase wants</h3>
@@ -144,6 +190,8 @@ export function Battle({ onBack }: BattleProps): React.JSX.Element {
             )}
             {session.phase !== null && <p className="demand-note dim">{session.phase.demand}</p>}
           </div>
+
+          <ComboCounter combo={session.combo} maxCombo={session.combo} />
 
           {/* No finger numbers anywhere on this screen. The fingering tables
               cover major scales, not chord voicings, and inventing numbers for
@@ -181,19 +229,35 @@ export function Battle({ onBack }: BattleProps): React.JSX.Element {
                   animate={{ opacity: 1, y: 0 }}
                   className="start-prompt battle-prompt"
                 >
-                  <h2>{boss.name}</h2>
-                  <p className="dim">
-                    Each phase names a chord it is vulnerable to. Land it clean and it takes damage;
-                    stack clean hits and every hit lands harder. When a phase runs out of clock the
-                    fight moves on, and whatever damage you dealt is yours to keep.
-                  </p>
+                  {/*
+                    Deliberately not the boss's name again.
+                    It is already the heading of the health bar directly above
+                    this overlay and the label of the selected roster button
+                    below it — three times on one screen, which reads as three
+                    different things rather than as emphasis. The overlay's job
+                    is to say what this screen is *for*, and the roster says
+                    which fight is currently chosen.
+                  */}
+                  <h2>Choose your opponent</h2>
+                  {/* Three short clauses rather than a paragraph. The rules had
+                      been a five-line block holding the centre of the screen,
+                      which is a manual, not a game — and it was competing with
+                      the one thing that matters here, which is picking a fight
+                      and starting it. */}
+                  <ul className="battle-rules">
+                    <li>Each phase names a chord it is open to.</li>
+                    <li>Clean hits stack — every one lands harder.</li>
+                    <li>Damage you deal is yours to keep.</li>
+                  </ul>
 
                   <ul className="boss-roster">
                     {BOSSES.map((option) => (
                       <li key={option.id}>
                         <button
                           type="button"
-                          className={option.id === entry.id ? 'roster-choice chosen' : 'roster-choice'}
+                          className={
+                            option.id === entry.id ? 'roster-choice chosen' : 'roster-choice'
+                          }
                           onClick={() => {
                             setEntry(option);
                           }}

@@ -686,7 +686,15 @@
   right: 0;
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 9px;
+  /*
+   * 11px, not 9px.
+   *
+   * These letters are how the player maps a lane position to a key, which makes
+   * them the second-most-read thing on the screen. At 9px in a mono face they
+   * were being described as a rendering artefact rather than as a label — and
+   * this app is read at arm's length from a piano bench, not at a desk.
+   */
+  font-size: 11px;
   font-weight: 600;
   color: var(--key-label);
   pointer-events: none;

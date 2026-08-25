@@ -103,6 +103,12 @@
    * changes. These let a translucent glow be written as
    * `rgb(var(--neon-cyan-rgb) / 0.3)` and stay on the token.
    */
+  /* Pure black, as a channel triple. The scanline overlay is a *shadow* rather
+     than a colour — it darkens whatever is beneath it — so it cannot be built
+     from an accent, and a consumer sheet writing `rgb(0 0 0 / 0.2)` by hand is
+     the same bare literal the token rule exists to keep out. */
+  --shade-rgb: 0 0 0;
+
   --neon-cyan-rgb: 34 231 255;
   --neon-magenta-rgb: 255 46 166;
   --neon-lime-rgb: 156 255 46;
@@ -152,7 +158,22 @@
   --key-black-top: #23283c;
   --key-black-bottom: #0d1020;
   --key-edge: #01020a;
-  --key-label: var(--text-faint);
+
+  /*
+   * The note letter printed on a white key.
+   *
+   * Its own value rather than `--text-faint`, because it is the one label in the
+   * app that sits on a *light* surface: every other use of the faint step is
+   * text on near-black. Aliasing them meant the keyboard's letters were
+   * dark-grey-on-light at 3.97:1, and raising the faint step for the dark
+   * screens would have pushed this one to 1.87:1 — brightening the palette would
+   * have made the diagram *less* readable.
+   *
+   * The diagram is the app's entire substitute for staff notation, so these
+   * letters are load-bearing rather than decorative. 6.76:1 against
+   * `--key-white-bottom`.
+   */
+  --key-label: #2b3145;
 
   /* In-scale tint: the notes this drill is built from, before anything is
      asked for. Faint — it is orientation, not instruction. */
@@ -167,11 +188,28 @@
      held-but-wrong note is instantly legible as a different state. */
   --key-held: #4bffb0;
 
-  /* Text */
+  /*
+   * Text.
+   *
+   * The ramp is contrast-checked against the surfaces above rather than picked
+   * by eye, because "reads fine on my monitor" is how a dark theme ends up with
+   * illegible secondary text — and this app is read at arm's length, at a piano,
+   * under whatever lighting the room has.
+   *
+   * Measured against `--bg-panel`, the busiest surface: bright 16.7:1, normal
+   * 11.1:1, dim 5.1:1. All clear the 4.5:1 minimum.
+   *
+   * `--text-faint` did not: at #4a5372 it measured 2.2–2.7:1 across every
+   * surface, which is below even the 3:1 floor for large text. It was carrying
+   * real content — the keyboard's note letters, phase state, "10 to next layer",
+   * the roster descriptions — so this was not a subtle-styling choice, it was
+   * text the player could not read. Raised to clear 4.5:1 everywhere while
+   * staying visibly the quietest step in the ramp.
+   */
   --text-bright: #f2f6ff;
   --text-normal: #c3cbe0;
-  --text-dim: #7c87a6;
-  --text-faint: #4a5372;
+  --text-dim: #96a1bf;
+  --text-faint: #7c87a6;
 
   /* Lines */
   --line-subtle: rgba(140, 160, 210, 0.14);
@@ -478,9 +516,9 @@ body {
     ),
     repeating-linear-gradient(
       to bottom,
-      rgb(0 0 0 / 0) 0px,
-      rgb(0 0 0 / 0) 2px,
-      rgb(0 0 0 / 0.16) 3px
+      rgb(var(--shade-rgb) / 0) 0px,
+      rgb(var(--shade-rgb) / 0) 2px,
+      rgb(var(--shade-rgb) / 0.16) 3px
     );
 }
 

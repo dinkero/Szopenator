@@ -300,16 +300,117 @@
 .battle-stage {
   flex: 1;
   display: grid;
-  grid-template-columns: 240px 1fr;
+  /* Wider than the drill's HUD column, because this one now carries the boss
+     rather than a stack of small readouts. */
+  grid-template-columns: 300px 1fr;
   gap: var(--sp-5);
   min-height: 0;
 }
 
+/*
+ * The HUD column, sized to the viewport rather than to its contents.
+ *
+ * `min-height: 0` and an explicit `overflow: hidden` because this is a grid
+ * item: a grid track's default `min-height: auto` refuses to shrink below the
+ * contents, so the boss portrait's square aspect ratio pushed the column 81px
+ * past the fold and took the keyboard diagram with it — measured, and visible in
+ * the screenshot as a clipped sliver of white keys.
+ *
+ * The portrait is the flexible element here, so it absorbs whatever is left
+ * after the demand and the combo have taken what they need. Those two are the
+ * ones the player reads under time pressure; the boss is the one that can afford
+ * to be smaller on a short screen.
+ */
 .battle-hud {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------------------- */
+/* The boss                                                                   */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * The creature's enclosure.
+ *
+ * A cut viewport rather than a card: the boss is being *observed* through
+ * cabinet glass, so the frame is hard-edged, inset and darker than the panels
+ * around it — the same treatment `--bg-well` gives the lane, for the same
+ * reason. Everything inside it should be brighter than everything outside it.
+ *
+ * `aspect-ratio` rather than a fixed height so the canvas keeps its proportions
+ * as the column flexes; the avatar reads its own box every frame, so there is no
+ * second source of truth about its size.
+ */
+.boss-portrait {
+  position: relative;
+  /*
+   * Flexes to the room left over, with a floor so the creature never becomes a
+   * smudge. An `aspect-ratio` alone made this the tallest thing in the column
+   * and forced the whole screen to overflow; the avatar reads its own box every
+   * frame, so it is happy at any size and this is the right element to give.
+   */
+  flex: 1 1 auto;
+  min-height: 150px;
+  background:
+    radial-gradient(
+      ellipse 70% 70% at 50% 45%,
+      rgb(var(--neon-magenta-rgb) / 0.1),
+      transparent 70%
+    ),
+    var(--bg-well);
+  border: 1px solid var(--line-strong);
+  clip-path: polygon(
+    var(--chamfer-lg) 0,
+    100% 0,
+    100% calc(100% - var(--chamfer-lg)),
+    calc(100% - var(--chamfer-lg)) 100%,
+    0 100%,
+    0 var(--chamfer-lg)
+  );
+}
+
+/*
+ * Containment lines over the glass.
+ *
+ * Two hairline crosshairs and a scanline wash, so the portrait reads as a
+ * targeting display rather than as an image in a frame. Static, one paint, and
+ * it sits above the canvas — the creature is behind the glass, not on it.
+ */
+.boss-portrait::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      to right,
+      transparent calc(50% - 0.5px),
+      rgb(var(--neon-cyan-rgb) / 0.16) 50%,
+      transparent calc(50% + 0.5px)
+    ),
+    linear-gradient(
+      to bottom,
+      transparent calc(50% - 0.5px),
+      rgb(var(--neon-cyan-rgb) / 0.16) 50%,
+      transparent calc(50% + 0.5px)
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      rgb(var(--shade-rgb) / 0) 0px,
+      rgb(var(--shade-rgb) / 0) 2px,
+      rgb(var(--shade-rgb) / 0.22) 3px
+    );
+}
+
+.boss-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /*
@@ -319,11 +420,21 @@
  * at a glance under time pressure — so it is set at display scale rather than in
  * body text. Letter names only; there is no staff notation anywhere in this app.
  */
+/*
+ * The demand, promoted.
+ *
+ * This is the one thing on the screen the player has to read *while* playing, so
+ * it gets the brightest plate and the live phase colour on its whole edge rather
+ * than a hairline. It previously sat in a low-contrast side panel below the
+ * combo counter, competing with instructional prose in the centre of the screen
+ * — the exact inversion of what the player needs under time pressure.
+ */
 .battle-demand {
-  padding: var(--sp-3);
-  background: var(--bg-panel);
-  border: 1px solid var(--line-subtle);
-  border-left: 2px solid var(--phase-live);
+  padding: var(--sp-3) var(--sp-4);
+  background: linear-gradient(160deg, var(--bg-panel-raised), var(--bg-panel));
+  border: 1px solid rgb(var(--neon-cyan-rgb) / 0.35);
+  border-left: 3px solid var(--phase-live);
+  box-shadow: inset 0 0 24px rgb(var(--neon-cyan-rgb) / 0.08);
   clip-path: polygon(
     0 0,
     100% 0,
@@ -345,14 +456,14 @@
 
 /* Same overhang as `.boss-hp-value`, same reason, same fix. */
 .demand-symbol {
-  margin: var(--sp-2) 0 0;
+  margin: var(--sp-1) 0 0;
   font-family: var(--font-display);
-  font-size: 40px;
+  font-size: var(--numeral-lg);
   font-weight: 700;
   line-height: var(--battle-numeral-leading);
   letter-spacing: 0.02em;
-  color: var(--text-bright);
-  text-shadow: var(--glow-sm);
+  color: var(--phase-live);
+  text-shadow: var(--glow-md);
 }
 
 .demand-numeral {
@@ -368,10 +479,22 @@
   line-height: 1.5;
 }
 
+/*
+ * The fingering note.
+ *
+ * A footnote, and set as one: it is a standing caveat rather than something read
+ * during play, so it takes the least weight in the column and sits above a rule
+ * that separates it from the live readouts. `margin-top: auto` pins it to the
+ * bottom of the column so it is not crowded against whatever happens to end
+ * above it.
+ */
 .battle-fingering {
-  margin: 0;
+  margin: auto 0 0;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-subtle);
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.45;
+  color: var(--text-dim);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -397,12 +520,47 @@
 .battle-prompt h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 34px;
+  font-size: 28px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--boss-hp);
-  text-shadow: var(--glow-md);
+  color: var(--text-bright);
+  text-shadow: var(--glow-sm);
+}
+
+/*
+ * The rules, as three struck clauses.
+ *
+ * Set as a list with hard markers rather than a paragraph: a player standing at
+ * a piano about to start a fight reads three lines and does not read five. The
+ * marker is a cut square, matching the phase pips.
+ */
+.battle-rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.battle-rules li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-normal);
+}
+
+.battle-rules li::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--phase-live);
+  clip-path: polygon(0 0, 100% 0, 100% 70%, 70% 100%, 0 100%);
 }
 
 .boss-roster {
@@ -426,7 +584,9 @@
   background: var(--bg-panel);
   border: 1px solid var(--line-subtle);
   border-radius: 0;
-  transition: transform 120ms ease-out, border-color 120ms ease-out;
+  transition:
+    transform 120ms ease-out,
+    border-color 120ms ease-out;
 }
 
 .roster-choice:hover {
