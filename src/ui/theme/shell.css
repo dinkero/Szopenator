@@ -204,12 +204,27 @@
   border-color: var(--bad);
 }
 
+/*
+ * A keycap.
+ *
+ * Sized up from 11px/1px padding, which rendered a `Z` roughly six pixels tall
+ * inside a box that read as a rendering artefact. These name physical keys the
+ * player is being asked to press, so they have to survive being glanced at from
+ * a piano bench.
+ *
+ * Square rather than rounded, matching the cabinet chrome: a rounded pill next
+ * to a chamfered plate is the inconsistency that makes a UI look assembled from
+ * two kits.
+ */
 kbd {
   font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 1px 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 2px 7px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-inset);
-  color: var(--text-normal);
+  border-bottom-width: 2px;
+  border-radius: 0;
+  background: var(--bg-panel);
+  color: var(--text-bright);
 }

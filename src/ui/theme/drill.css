@@ -211,13 +211,26 @@
    Positioned *above* the line rather than on it: text over the line would sit
    exactly where the next note is arriving, and hiding the target behind a
    compliment is the worst possible trade.
+
+   It stays centred, and on the centreline deliberately. Moving it into the lane
+   margin was tried and is worse: the player's eyes are locked on the hit line,
+   and feedback in the periphery is feedback they have to look away to read,
+   which in a rhythm game is the same as no feedback. Collision with a block is
+   the lesser cost — but it is a real cost, so it is paid for by *legibility*
+   rather than by position.
+
+   The word therefore carries its own backing: a soft dark scrim behind the
+   glyphs, so a note block passing underneath dims rather than tangles with the
+   letterforms. `text-shadow` does the work, which keeps this off the layout and
+   paint path entirely — no element, no box, nothing for the compositor to
+   composite that was not already there.
    -------------------------------------------------------------------------- */
 
 .judgement {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 15%;
+  bottom: 18%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -233,7 +246,23 @@
   letter-spacing: 0.16em;
   line-height: 1;
   color: var(--judge-line);
-  text-shadow: 0 0 22px currentColor;
+  /*
+   * Glow, then a tight dark halo.
+   *
+   * The halo is what lets the word sit over the flight path without becoming
+   * unreadable when a block passes behind it: the letterforms keep a dark edge
+   * against a bright note instead of merging into it. Four offsets rather than a
+   * blur so it stays crisp at the size this is set at.
+   *
+   * Static — it never changes per frame — so despite being a `text-shadow` it is
+   * painted once with the glyphs and never lands on an animated path.
+   */
+  text-shadow:
+    0 0 22px currentColor,
+    0 1px 3px rgb(var(--shade-rgb) / 0.95),
+    0 -1px 3px rgb(var(--shade-rgb) / 0.95),
+    1px 0 3px rgb(var(--shade-rgb) / 0.95),
+    -1px 0 3px rgb(var(--shade-rgb) / 0.95);
   opacity: 0;
 }
 
@@ -332,6 +361,24 @@
   margin-left: -0.04em;
 }
 
+/*
+ * A resting counter is furniture, not an announcement.
+ *
+ * At `tier-0` the combo is zero, and it was rendering at full brightness in the
+ * largest numeral on the screen — so the single loudest element in the drill was
+ * the one saying *nothing is happening*. It pulled the eye away from the hit
+ * line, which is the one place the player's attention has to stay.
+ *
+ * The slot keeps its size, so nothing shifts when the first note lands and the
+ * counter lights up; only its weight on the screen changes. That is the whole
+ * point of a reserved slot, and it is what lets the escalation read as the
+ * counter *waking up* rather than as the layout moving.
+ */
+.combo-readout.tier-0 .combo-value {
+  color: var(--text-faint);
+  opacity: 0.55;
+}
+
 .combo-readout.tier-1 .combo-value {
   color: var(--neon-lime);
   text-shadow: 0 0 16px rgb(var(--neon-lime-rgb) / 0.5);
@@ -364,17 +411,29 @@
     0 0 calc(30px + 24px * var(--overdrive, 0)) rgb(var(--neon-amber-rgb) / 0.8);
 }
 
+/*
+ * "best 7" and "10 to next layer".
+ *
+ * Both were `--text-faint` at 11px, which measured under 3:1 and was reported as
+ * illegible in every critique of this screen. They are the two lines that tell
+ * the player what the combo is *for* — the next stem, and the mark to beat — so
+ * they are the last thing that should be unreadable.
+ *
+ * `--text-faint` has since been raised app-wide, and the figure inside each line
+ * is promoted further so the number carries at a glance while the words around
+ * it stay quiet.
+ */
 .combo-meta {
   display: flex;
   flex-direction: column;
   gap: 1px;
   font-size: 11px;
-  color: var(--text-faint);
+  color: var(--text-dim);
 }
 
 .combo-best strong {
-  color: var(--text-dim);
-  font-weight: 600;
+  color: var(--text-bright);
+  font-weight: 700;
 }
 
 /* --------------------------------------------------------------------------
@@ -390,6 +449,15 @@
   gap: 3px;
 }
 
+/*
+ * An unlit LED, not a disabled button.
+ *
+ * These read as four greyed-out buttons a player had failed to enable, because
+ * that is exactly what low-contrast text in a bordered box looks like. The fix
+ * is to stop them looking pressable at all: no side borders, a dark seated well,
+ * and the label dim but legible. Lit and unlit now differ by *fill and glow*
+ * rather than by how disabled the text looks.
+ */
 .stem-pip {
   flex: 1;
   text-align: center;
@@ -397,12 +465,13 @@
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.12em;
-  padding: 4px 0;
+  padding: 5px 0;
   background: var(--bg-inset);
-  border: 1px solid var(--line-subtle);
-  border-top-width: 2px;
-  border-top-color: var(--text-faint);
-  color: var(--text-faint);
+  border: none;
+  /* The unlit lamp still reads as a lamp: a seated bar across the top, bright
+     enough to be furniture rather than an error state. */
+  border-top: 2px solid var(--text-dim);
+  color: var(--text-dim);
   clip-path: polygon(
     0 0,
     100% 0,
@@ -435,13 +504,26 @@
   gap: var(--sp-3);
 }
 
+/*
+ * Label above, number below — not label and number facing each other.
+ *
+ * `space-between` put the figure hard left and its label hard right, which at
+ * this column width left a ragged gutter down the middle of the HUD and made
+ * "58%" and "ACCURACY" read as two separate items rather than one reading. The
+ * dividing rules made it worse: three hairlines in a cramped column are noise on
+ * the screen with the least room to spare.
+ *
+ * Stacked and flush left, they are one thing. The rules are gone; the grouping
+ * is done with space, which costs no pixels of look-ahead.
+ */
 .stat {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding-bottom: var(--sp-2);
-  border-bottom: 1px solid var(--line-subtle);
+  /* Label above the figure, without reordering the markup: the component tests
+     assert on accessible text, and reading order stays value-then-label for
+     anyone using a screen reader. */
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 1px;
 }
 
 .stat-value {
@@ -486,11 +568,7 @@
     0 var(--chamfer-sm)
   );
   background:
-    repeating-linear-gradient(
-      90deg,
-      rgb(var(--neon-cyan-rgb) / 0.05) 0 1px,
-      transparent 1px 24px
-    ),
+    repeating-linear-gradient(90deg, rgb(var(--neon-cyan-rgb) / 0.05) 0 1px, transparent 1px 24px),
     var(--bg-well);
   overflow: hidden;
 }
@@ -501,11 +579,7 @@
   left: 0;
   right: 0;
   height: 1px;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--line-strong) 0 5px,
-    transparent 5px 10px
-  );
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 5px, transparent 5px 10px);
 }
 
 /* Square pips, matching the note blocks in the well above. Round dots would be
@@ -599,19 +673,45 @@
     box-shadow 60ms linear;
 }
 
+/*
+ * Flat faces, not pillows.
+ *
+ * These were vertical gradients running the full height of the key, which is the
+ * skeuomorphic "shiny plastic" treatment every DAW plugin used in 2009. Against
+ * a flat neon lane it read as a photograph pasted into a diagram — the single
+ * strongest "themed web app" tell left on the playfield after the lane itself
+ * was rebuilt.
+ *
+ * A cabinet's key bed is a flat printed surface with a hard edge and a lip that
+ * catches light only at the very bottom. So: a flat fill, a hairline top
+ * highlight, and the shading confined to the last few percent of the key rather
+ * than smeared over all of it. The tint states below still read clearly because
+ * they change the *fill*, which is now a single value rather than two ends of a
+ * ramp.
+ */
 .key-white {
   height: 100%;
-  background: linear-gradient(180deg, var(--key-white-top), var(--key-white-bottom));
+  background: linear-gradient(
+    180deg,
+    var(--key-white-top) 0%,
+    var(--key-white-top) 88%,
+    var(--key-white-bottom) 100%
+  );
   border: 1px solid var(--key-edge);
-  border-radius: 0 0 2px 2px;
+  border-radius: 0;
   z-index: 1;
 }
 
 .key-black {
   height: 62%;
-  background: linear-gradient(180deg, var(--key-black-top), var(--key-black-bottom));
+  background: linear-gradient(
+    180deg,
+    var(--key-black-top) 0%,
+    var(--key-black-top) 84%,
+    var(--key-black-bottom) 100%
+  );
   border: 1px solid var(--key-edge);
-  border-radius: 0 0 2px 2px;
+  border-radius: 0;
   z-index: 2;
   /* A real black key stands proud of the whites. One shadow sells that, and it
      is static, so it never lands on a per-frame path. */
@@ -621,7 +721,12 @@
 /* In-scale: orientation, not instruction. Faint enough that a target key
    remains unmistakably brighter. */
 .key-in-scale.key-white {
-  background: linear-gradient(180deg, var(--key-white-top), var(--key-scale-white));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--key-scale-white) 45%, var(--key-white-top)) 0%,
+    color-mix(in srgb, var(--key-scale-white) 45%, var(--key-white-top)) 88%,
+    var(--key-scale-white) 100%
+  );
 }
 
 .key-in-scale.key-black {
@@ -637,8 +742,9 @@
 .key-target.key-white {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--key-target) 25%, var(--key-white-top)),
-    var(--key-target)
+    color-mix(in srgb, var(--key-target) 62%, var(--key-white-top)) 0%,
+    color-mix(in srgb, var(--key-target) 62%, var(--key-white-top)) 84%,
+    var(--key-target) 100%
   );
   box-shadow: inset 0 0 12px rgb(var(--neon-cyan-rgb) / 0.75);
 }
@@ -657,8 +763,9 @@
 .key-held.key-white {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--key-held) 40%, var(--key-white-top)),
-    var(--key-held)
+    color-mix(in srgb, var(--key-held) 70%, var(--key-white-top)) 0%,
+    color-mix(in srgb, var(--key-held) 70%, var(--key-white-top)) 84%,
+    var(--key-held) 100%
   );
   box-shadow: inset 0 0 16px color-mix(in srgb, var(--key-held) 85%, transparent);
 }

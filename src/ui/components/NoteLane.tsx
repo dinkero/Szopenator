@@ -507,10 +507,49 @@ export function NoteLane({
          * literally a fuzzier answer to "where exactly does this note meet the
          * line?", which is the only question the block exists to answer.
          */
-        context.globalAlpha = grade === undefined ? 0.62 : 0.34;
+        /*
+         * A missed note is drawn hollow, not dim.
+         *
+         * Filled at low alpha it came out as a muddy dark-red slab sitting on
+         * the hit line, which reads as a rendering fault rather than as a state
+         * — it was described in review as looking like a z-index bug. The
+         * problem is that "dim fill" is also what a *pending* block looks like,
+         * so the two states differed only in hue.
+         *
+         * An outline is unambiguous at a glance and carries the right tone: the
+         * note is still there, it simply was not struck. It also keeps a missed
+         * block from competing with the live ones for brightness, which matters
+         * because the player is aiming past it at the next note.
+         */
+        const missed = grade === 'miss';
+
         context.fillStyle = colour;
         hardRect(context, blockX, y, blockW, noteHeight);
-        context.fill();
+
+        if (missed) {
+          // A dark fill *plus* a bright border, rather than a thin outline
+          // alone. The first version of this was a 1.5px stroke at half alpha,
+          // which solved the muddy slab by making the state nearly invisible —
+          // a worse trade, since a missed note is information the player needs
+          // in peripheral vision. The fill knocks the block back so it cannot
+          // be mistaken for a live target; the border keeps it legible.
+          context.globalAlpha = 0.28;
+          context.fill();
+          // Stroked with a glow, because a plain 2px line on a narrow black-key
+          // block still read as a hairline against the bright hit line beside
+          // it. The bloom is what makes the marker findable in peripheral
+          // vision; the weight alone was not enough.
+          context.globalAlpha = 1;
+          context.strokeStyle = colour;
+          context.lineWidth = 3;
+          context.shadowBlur = 10;
+          context.shadowColor = colour;
+          context.stroke();
+          context.shadowBlur = 0;
+        } else {
+          context.globalAlpha = grade === undefined ? 0.62 : 0.34;
+          context.fill();
+        }
 
         /*
          * The lit leading edge.
@@ -520,7 +559,10 @@ export function NoteLane({
          * at its middle, and aiming at the middle of a long block is a late hit.
          */
         const edgeHeight = Math.min(NOTE_EDGE_PX, noteHeight);
-        context.globalAlpha = grade === undefined ? 1 : 0.6;
+        // The lit edge is the aiming mark, so a missed block does not get one:
+        // there is nothing left to aim at, and lighting it would make the miss
+        // the brightest thing near the line.
+        context.globalAlpha = missed ? 0.55 : grade === undefined ? 1 : 0.6;
         hardRect(context, blockX, y + noteHeight - edgeHeight, blockW, edgeHeight);
         context.fill();
 
