@@ -101,178 +101,194 @@ export function Settings({ onBack }: SettingsProps): React.JSX.Element {
         <div className={`notice ${message.ok ? '' : 'notice-bad'}`}>{message.text}</div>
       )}
 
-      <section className="panel settings-section">
-        <h2>Sound</h2>
-        <p className="dim">
-          Hybrid is the default and the recommendation: your piano voices your own notes with
-          zero latency, and Szopenator supplies the click, the backing and the effects.
-        </p>
+      {/*
+       * Two columns, because one column did not fit.
+       *
+       * Stacked, these three panels ran 1,293px tall in a 900px viewport, so the
+       * last two — including Export and Import — sat below the fold behind a
+       * scrollbar Chromium draws as an overlay and therefore does not show until
+       * the pointer is already moving. The right half of the screen was empty
+       * the whole time. Filling it brings every control above the fold at
+       * 1440x900, which is a better fix than making the scroll more discoverable
+       * because the best scroll affordance is not needing to scroll.
+       *
+       * Placement is by class rather than `nth-child` so the columns survive a
+       * panel being added, and so DOM order stays the reading and tab order.
+       */}
+      <div className="settings-grid">
+        <section className="panel settings-section settings-sound">
+          <h2>Sound</h2>
+          <p className="dim">
+            Hybrid is the default and the recommendation: your piano voices your own notes with zero
+            latency, and Szopenator supplies the click, the backing and the effects.
+          </p>
 
-        <label className="setting-row">
-          <span>Sound source</span>
-          <select
-            value={settings.soundMode}
-            onChange={(event) => {
-              const soundMode = event.target.value === 'appVoiced' ? 'appVoiced' : 'hybrid';
-              updateSettings({ soundMode });
-              // Warm the piano voice up when switching in, so the first note of
-              // the next drill is not the one that triggers the load.
-              if (soundMode === 'appVoiced') getServices().sampler.preload();
-            }}
-          >
-            <option value="hybrid">Hybrid — my piano makes the sound</option>
-            <option value="appVoiced">Szopenator voices my notes</option>
-          </select>
-        </label>
+          <label className="setting-row">
+            <span>Sound source</span>
+            <select
+              value={settings.soundMode}
+              onChange={(event) => {
+                const soundMode = event.target.value === 'appVoiced' ? 'appVoiced' : 'hybrid';
+                updateSettings({ soundMode });
+                // Warm the piano voice up when switching in, so the first note of
+                // the next drill is not the one that triggers the load.
+                if (soundMode === 'appVoiced') getServices().sampler.preload();
+              }}
+            >
+              <option value="hybrid">Hybrid — my piano makes the sound</option>
+              <option value="appVoiced">Szopenator voices my notes</option>
+            </select>
+          </label>
 
-        {settings.soundMode === 'appVoiced' && (
-          <>
-            <p className="dim">Piano voice: {voiceStatusLine(voice)}</p>
-            {!appVoicedAdvisable && (
-              // Honest rather than permissive: the player keeps the choice, but
-              // is told plainly that their measured latency will feel mushy.
-              <div className="notice">
-                Your measured offset is {settings.inputLatencyOffsetMs} ms. At that figure your
-                own playing will feel a step behind your fingers — hybrid will feel better, and
-                your scores are corrected either way.
-              </div>
-            )}
-          </>
-        )}
+          {settings.soundMode === 'appVoiced' && (
+            <>
+              <p className="dim">Piano voice: {voiceStatusLine(voice)}</p>
+              {!appVoicedAdvisable && (
+                // Honest rather than permissive: the player keeps the choice, but
+                // is told plainly that their measured latency will feel mushy.
+                <div className="notice">
+                  Your measured offset is {settings.inputLatencyOffsetMs} ms. At that figure your
+                  own playing will feel a step behind your fingers — hybrid will feel better, and
+                  your scores are corrected either way.
+                </div>
+              )}
+            </>
+          )}
 
-        <Toggle
-          label="Metronome"
-          checked={settings.metronomeEnabled}
-          onChange={(metronomeEnabled) => {
-            updateSettings({ metronomeEnabled });
-          }}
-        />
-        <Toggle
-          label="Adaptive music layers"
-          checked={settings.adaptiveMusicEnabled}
-          onChange={(adaptiveMusicEnabled) => {
-            updateSettings({ adaptiveMusicEnabled });
-          }}
-        />
-        <Toggle
-          label="Sound effects"
-          checked={settings.sfxEnabled}
-          onChange={(sfxEnabled) => {
-            updateSettings({ sfxEnabled });
-          }}
-        />
-
-        <label className="setting-row">
-          <span>Master volume</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={settings.masterVolume}
-            onChange={(event) => {
-              updateSettings({ masterVolume: Number(event.target.value) });
+          <Toggle
+            label="Metronome"
+            checked={settings.metronomeEnabled}
+            onChange={(metronomeEnabled) => {
+              updateSettings({ metronomeEnabled });
             }}
           />
-        </label>
-      </section>
+          <Toggle
+            label="Adaptive music layers"
+            checked={settings.adaptiveMusicEnabled}
+            onChange={(adaptiveMusicEnabled) => {
+              updateSettings({ adaptiveMusicEnabled });
+            }}
+          />
+          <Toggle
+            label="Sound effects"
+            checked={settings.sfxEnabled}
+            onChange={(sfxEnabled) => {
+              updateSettings({ sfxEnabled });
+            }}
+          />
 
-      <section className="panel settings-section">
-        <h2>Timing</h2>
-        <label className="setting-row">
-          <span>Input latency offset</span>
-          <div className="setting-inline">
+          <label className="setting-row">
+            <span>Master volume</span>
             <input
               type="range"
-              min={-100}
-              max={200}
-              step={1}
-              value={settings.inputLatencyOffsetMs}
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.masterVolume}
               onChange={(event) => {
-                updateSettings({ inputLatencyOffsetMs: Number(event.target.value) });
+                updateSettings({ masterVolume: Number(event.target.value) });
               }}
             />
-            <span className="mono">{settings.inputLatencyOffsetMs} ms</span>
-          </div>
-        </label>
-        <p className="dim">
-          Subtracted from every note before scoring. {latencyVerdict(settings.inputLatencyOffsetMs)}{' '}
-          Measure it rather than guessing — the wizard plays a click and works it out from your
-          playing.
-        </p>
+          </label>
+        </section>
 
-        <div className="button-row">
+        <section className="panel settings-section settings-timing">
+          <h2>Timing</h2>
+          <label className="setting-row">
+            <span>Input latency offset</span>
+            <div className="setting-inline">
+              <input
+                type="range"
+                min={-100}
+                max={200}
+                step={1}
+                value={settings.inputLatencyOffsetMs}
+                onChange={(event) => {
+                  updateSettings({ inputLatencyOffsetMs: Number(event.target.value) });
+                }}
+              />
+              <span className="mono">{settings.inputLatencyOffsetMs} ms</span>
+            </div>
+          </label>
+          <p className="dim">
+            Subtracted from every note before scoring.{' '}
+            {latencyVerdict(settings.inputLatencyOffsetMs)} Measure it rather than guessing — the
+            wizard plays a click and works it out from your playing.
+          </p>
+
+          <div className="button-row">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                setWizardOpen(true);
+              }}
+            >
+              Calibrate latency
+            </button>
+          </div>
+
+          <label className="setting-row">
+            <span>Count-off beats</span>
+            <input
+              type="number"
+              min={0}
+              max={8}
+              value={settings.countOffBeats}
+              onChange={(event) => {
+                updateSettings({ countOffBeats: Number(event.target.value) });
+              }}
+            />
+          </label>
+
           <button
             type="button"
-            className="primary"
             onClick={() => {
-              setWizardOpen(true);
+              void measureLatency();
             }}
           >
-            Calibrate latency
+            Measure output latency
           </button>
-        </div>
+          {latency !== null && <p className="dim mono">{latency}</p>}
+        </section>
 
-        <label className="setting-row">
-          <span>Count-off beats</span>
+        <section className="panel settings-section settings-profile">
+          <h2>Profile</h2>
+          <p className="dim">
+            Your profile lives on this machine. Export it to move it, or to keep a backup before
+            trying something drastic.
+          </p>
+          <div className="button-row">
+            <button type="button" onClick={handleExport}>
+              Export profile
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                fileInputRef.current?.click();
+              }}
+            >
+              Import profile
+            </button>
+          </div>
           <input
-            type="number"
-            min={0}
-            max={8}
-            value={settings.countOffBeats}
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
             onChange={(event) => {
-              updateSettings({ countOffBeats: Number(event.target.value) });
+              const file = event.target.files?.[0];
+              if (file !== undefined) void handleImport(file);
+              // Reset so re-picking the same file fires a change event again.
+              event.target.value = '';
             }}
           />
-        </label>
-
-        <button
-          type="button"
-          onClick={() => {
-            void measureLatency();
-          }}
-        >
-          Measure output latency
-        </button>
-        {latency !== null && <p className="dim mono">{latency}</p>}
-      </section>
-
-      <section className="panel settings-section">
-        <h2>Profile</h2>
-        <p className="dim">
-          Your profile lives on this machine. Export it to move it, or to keep a backup before
-          trying something drastic.
-        </p>
-        <div className="button-row">
-          <button type="button" onClick={handleExport}>
-            Export profile
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              fileInputRef.current?.click();
-            }}
-          >
-            Import profile
-          </button>
-        </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="application/json,.json"
-          style={{ display: 'none' }}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file !== undefined) void handleImport(file);
-            // Reset so re-picking the same file fires a change event again.
-            event.target.value = '';
-          }}
-        />
-        <p className="dim mono">
-          Schema v{profile.schemaVersion} · {profile.totalAttempts} attempts ·{' '}
-          {profile.practiceDays.length} practice days
-        </p>
-      </section>
+          <p className="dim mono">
+            Schema v{profile.schemaVersion} · {profile.totalAttempts} attempts ·{' '}
+            {profile.practiceDays.length} practice days
+          </p>
+        </section>
+      </div>
 
       <AnimatePresence>
         {wizardOpen && (

@@ -45,6 +45,61 @@
   gap: var(--sp-5);
   padding: var(--sp-6);
   overflow-y: auto;
+
+  /*
+   * Reserve the gutter, always.
+   *
+   * Without this the layout shifts horizontally the moment a screen grows past
+   * the fold, and — worse — Chromium's overlay scrollbar is invisible until the
+   * pointer moves, so a screen with content below the fold looks like a screen
+   * that has simply been cut off. That is how Settings came to have three
+   * buttons nobody could find: the content was scrollable and gave no sign of
+   * it. A reserved gutter makes "there is more below" a permanent, visible fact.
+   */
+  scrollbar-gutter: stable;
+}
+
+.screen:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+/*
+ * "There is more below this."
+ *
+ * `.screen-scrolls` is set from JS only when the screen genuinely overflows.
+ * macOS Chromium draws overlay scrollbars that stay invisible until the pointer
+ * moves, so `scrollbar-gutter` reserves the space but nothing is ever painted
+ * into it: a screen with content past the fold looked identical to one that had
+ * simply been cut off. That is precisely how three Settings buttons went
+ * missing, and it is a *permanent* state, not a transient one.
+ *
+ * Styling `::-webkit-scrollbar` opts the element out of overlay scrollbars
+ * entirely, so the track is always drawn and the thumb is a standing, honest
+ * indication of both "there is more" and "how much more". A fade-out mask was
+ * the other candidate and is wrong: the mask sits on the viewport, so scrolling
+ * to the end leaves the final control permanently half-faded — a worse bug than
+ * the one being fixed.
+ *
+ * Rendered as cabinet furniture rather than browser chrome: square, hairline,
+ * on the token palette.
+ */
+.screen-scrolls::-webkit-scrollbar {
+  width: 10px;
+}
+
+.screen-scrolls::-webkit-scrollbar-track {
+  background: var(--bg-inset);
+  border-left: 1px solid var(--line-subtle);
+}
+
+.screen-scrolls::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 2px solid var(--bg-inset);
+}
+
+.screen-scrolls::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-primary);
 }
 
 /*

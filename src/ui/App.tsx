@@ -48,6 +48,77 @@ type Screen =
       readonly continuedFrom: { readonly attempts: number } | null;
     };
 
+/**
+ * Makes whichever `.screen` is mounted reachable from the keyboard, and marks it
+ * when it has content below the fold.
+ *
+ * Two measured defects, one cause. `.screen` is the app's scroll container, and
+ * an `overflow: auto` element is not focusable in Chromium: with focus on
+ * `body`, PageDown, End and the arrow keys scrolled a long screen by exactly
+ * zero pixels. On Skill tree, which overflows by 1,783px, everything past the
+ * first viewport was therefore mouse-wheel-only. Second, macOS Chromium draws
+ * overlay scrollbars, so `scrollbar-gutter` reserves nothing and there is no
+ * standing indication that the screen continues — which is how Settings came to
+ * have buttons nobody knew were there.
+ *
+ * Done centrally rather than by adding `tabIndex` to ten hand-written screen
+ * roots, because a per-screen attribute is exactly what a newly added screen
+ * omits. Driven by observers rather than by an effect keyed on the route: with
+ * `AnimatePresence mode="wait"` the outgoing screen is still mounted when the
+ * route changes, so a query at that moment measures the wrong element, or
+ * nothing at all. Content also grows after mount — fonts land, panels expand —
+ * so a single measurement would go stale.
+ */
+function useScrollableScreens(): void {
+  useEffect(() => {
+    const main = document.querySelector<HTMLElement>('.app-main');
+    if (main === null) return;
+
+    // jsdom reports every dimension as 0, so the condition below is never true
+    // there and the app is left exactly as the component tests expect it.
+    const sync = (element: HTMLElement): void => {
+      const scrolls = element.scrollHeight > element.clientHeight + 1;
+      element.classList.toggle('screen-scrolls', scrolls);
+      if (scrolls) {
+        element.setAttribute('tabindex', '0');
+        // Named, so a screen reader announces a purpose rather than landing the
+        // user on an anonymous group.
+        element.setAttribute('role', 'region');
+        element.setAttribute('aria-label', 'Screen content, scrollable');
+      } else {
+        element.removeAttribute('tabindex');
+        element.removeAttribute('role');
+        element.removeAttribute('aria-label');
+      }
+    };
+
+    const sizes =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver((entries) => {
+            for (const entry of entries) sync(entry.target as HTMLElement);
+          });
+
+    const scan = (): void => {
+      const element = main.querySelector<HTMLElement>('.screen');
+      if (element === null) return;
+      sync(element);
+      sizes?.observe(element);
+    };
+
+    scan();
+
+    // Catches the screen swap itself, which is what an effect cannot see.
+    const mounts = new MutationObserver(scan);
+    mounts.observe(main, { childList: true, subtree: true });
+
+    return () => {
+      mounts.disconnect();
+      sizes?.disconnect();
+    };
+  }, []);
+}
+
 export function App(): React.JSX.Element {
   const [screen, setScreen] = useState<Screen>({ name: 'home' });
   const load = useProfileStore((s) => s.load);
@@ -79,6 +150,8 @@ export function App(): React.JSX.Element {
     if (!loaded) return;
     getServices().midi.restorePreferredDevice(preferredMidiDeviceId);
   }, [loaded, preferredMidiDeviceId]);
+
+  useScrollableScreens();
 
   return (
     <>

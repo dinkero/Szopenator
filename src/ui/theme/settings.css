@@ -14,9 +14,64 @@
 /* Settings                                                                   */
 /* -------------------------------------------------------------------------- */
 
+/*
+ * Back button and title on one optical line.
+ *
+ * `align-items: baseline` looks correct in the abstract and is wrong here: the
+ * button has its own padding and border, so its text baseline sits well below
+ * the heading's and the two read as misaligned. Centring the boxes and letting
+ * the title carry the size difference is what actually lines them up.
+ */
 .settings-header {
+  display: flex;
   align-items: center;
   gap: var(--sp-4);
+}
+
+/*
+ * Title on the left, where the content starts.
+ *
+ * It was previously pushed to the right by the back button and floated over the
+ * empty half of the screen, so the page had no anchor: the eye landed on a word
+ * in the top-right corner with nothing beneath it.
+ */
+.settings-header h1 {
+  margin-right: auto;
+}
+
+/*
+ * Two columns.
+ *
+ * The fix for the fold problem, and it is a layout fix rather than a scrolling
+ * one: three stacked panels overflowed a 900px viewport by 393px while half the
+ * screen sat empty. Sound is the tallest panel and holds the column on its own;
+ * Timing and Profile share the other, which puts Export and Import — previously
+ * the two controls furthest below the fold — on screen at load.
+ *
+ * `align-content: start` so the panels keep their natural heights instead of
+ * stretching to match each other. Equal-height cards are the dashboard tell, and
+ * a Profile panel padded out to match Sound would be mostly empty.
+ */
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-content: start;
+  align-items: start;
+  gap: var(--sp-5);
+  max-width: 1180px;
+}
+
+.settings-grid > .settings-sound {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+
+.settings-grid > .settings-timing {
+  grid-column: 2;
+}
+
+.settings-grid > .settings-profile {
+  grid-column: 2;
 }
 
 /*
@@ -40,7 +95,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  max-width: 760px;
 }
 
 .settings-section h2 {
@@ -52,19 +106,76 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 
+/*
+ * Label left, control right, on one shared right margin.
+ *
+ * A two-column grid rather than `justify-content: space-between`, because with
+ * flex each control sized itself to its own content: the select ended at its
+ * longest option, the number input at three digits, the checkbox at 18px, and
+ * the ragged right edge that produced is the single most "unfinished form" thing
+ * on the screen. A fixed control column makes every row terminate on the same
+ * line.
+ */
 .setting-row {
-  display: flex;
+  display: grid;
+  /* `auto` on the control track lets the widest control — the sound-source
+     select, whose longest option is a full sentence — ask for the room it needs
+     rather than being clipped to a guessed pixel width. The label column takes
+     what is left. */
+  grid-template-columns: minmax(6ch, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: var(--sp-4);
   padding: var(--sp-2) 0;
   border-bottom: 1px solid var(--line-subtle);
+}
+
+/*
+ * Stretch the controls that carry content; right-align the ones that do not.
+ *
+ * The distinction is real rather than cosmetic. A select holds a sentence and a
+ * slider is a continuous track, so both use whatever width they are given — and
+ * the select was measurably clipping its own longest option by 15px when it was
+ * not given enough. A checkbox and a two-digit number input have an intrinsic
+ * correct size, and stretching those produced a 260px field for the digit `4`.
+ *
+ * Both kinds still terminate on the same right margin, which is what the
+ * alignment was for.
+ */
+.setting-row > select,
+.setting-row > .setting-inline,
+.setting-row > input[type='range'] {
+  justify-self: stretch;
+  width: 100%;
+}
+
+.setting-row > input[type='checkbox'],
+.setting-row > input[type='number'] {
+  justify-self: end;
+}
+
+/* Wide enough for the two digits the field accepts, and no wider. */
+.setting-row > input[type='number'] {
+  width: 6ch;
+  text-align: center;
 }
 
 .setting-inline {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
+}
+
+/* Slider takes the slack; the readout is sized to its widest value so the
+   slider does not resize as the number changes width. */
+.setting-inline > input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-inline > .mono {
+  flex: none;
+  min-width: 7ch;
+  text-align: right;
 }
 
 select,
@@ -88,6 +199,18 @@ input:focus-visible {
 
 input[type='range'] {
   accent-color: var(--accent-primary);
+  width: 100%;
+}
+
+/*
+ * Export and Import, equal width.
+ *
+ * They are a matched pair of opposite actions, so sizing each to its own label
+ * makes one look more important than the other for no reason but string length.
+ */
+.settings-profile .button-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
 }
 
 input[type='checkbox'] {
@@ -100,6 +223,23 @@ input[type='checkbox'] {
   .home-top,
   .drill-stage {
     grid-template-columns: 1fr;
+  }
+
+  /*
+   * Below this width two columns would each be too narrow for a label and its
+   * control on one row, so the settings stack again and the screen scrolls.
+   * That is the correct trade at a small viewport — the bug was never that the
+   * screen scrolled, it was that it scrolled with half of it empty.
+   */
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-grid > .settings-sound,
+  .settings-grid > .settings-timing,
+  .settings-grid > .settings-profile {
+    grid-column: 1;
+    grid-row: auto;
   }
 }
 
